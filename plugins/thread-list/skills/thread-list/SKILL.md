@@ -41,6 +41,7 @@ bb thread-list prefs set rowActions '["bb--core/pin","bb--core/archive"]'
 | `hiddenGroups`                                                                                                                        | Groups moved into More: `threads`, `project:<id>`, `section:<id>`, `machine:<hostId>`, or `machine:no-machine`. `threads` applies in every organization. Pinned can't be hidden |
 | `showEmptyProjects`                                                                                                                   | `true` by default. `false` leaves out projects with no visible thread; hidden threads and ones under Pinned don't count                                                         |
 | `groupByReadStatus`                                                                                                                   | `false` by default. `true` puts unread threads above the rest                                                                                                                   |
+| `groupByDay`, `dayGroupEdgeHour`                                                                                                      | `groupByDay` is `true` by default in chronological mode; loose threads file into day sections. `dayGroupEdgeHour` (default `3`) is the local hour a new day starts              |
 | `environmentGrouping`                                                                                                                 | Whether threads that share a worktree become one row: `"auto"` (default; not when chronological), `false`, or `true`                                                            |
 | `rowActions`                                                                                                                          | Up to three hover buttons. Default `["bb--core/archive"]`; `[]` leaves only the menu                                                                                            |
 | `showProviderIcons`                                                                                                                   | `true` by default. The provider icon before each title                                                                                                                          |
@@ -68,6 +69,19 @@ Customize actions in a row's menu.
 - **By read status**: parents start collapsed without changing
   `collapsedThreads`, `environmentGrouping` is ignored, and the open thread
   stays put until you open another.
+- **By day**: in chronological mode, threads that are neither pinned nor in a
+  custom section file into day sections — `Today`, `Yesterday`, `Previous 7
+  days`, `Previous 30 days`, then `Older` — bucketed on their last attention
+  time. `groupByDay` defaults to `true` for the `chronological` organization and
+  does nothing in the other two modes. The day sections are drawn at the top
+  level beside custom sections and the loose `threads` group is hidden while
+  they are on; `bb thread-list prefs set groupByDay false` restores it. A bucket
+  with no threads is not drawn. Move a bucket with drag, and hide one by
+  section id (`section:day:week` moves into More). `dayGroupEdgeHour` (default
+  `3`) is the local hour a new day starts, so a thread touched at 1am still
+  counts as `Today`. Dropping a thread on a day section unsections it, and
+  `bb thread-list prefs set dayGroupEdgeHour 0` makes the buckets follow
+  midnight instead.
 - **Children** in their parent's worktree sit directly under it.
 - **A new thread** goes in the group it was started from. Pinned makes a pinned
   thread, a section its section, and an environment row reuses that environment.
