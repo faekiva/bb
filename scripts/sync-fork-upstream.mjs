@@ -9,6 +9,7 @@ const PROTOCOL_PATH = "packages/host-daemon-contract/src/protocol.ts";
 const CONTRACT_TEST_PATH = "packages/host-daemon-contract/test/contract.test.ts";
 const AGENTS_PATH = "AGENTS.md";
 const SELF_PATH = "scripts/sync-fork-upstream.mjs";
+const RUNNER_PATH = "scripts/run-sync-fork-upstream.mjs";
 const RELEASE_WORKFLOW_PATH = ".github/workflows/fork-bb-app-release.yml";
 const KNOWN_CONFLICTS = [AGENTS_PATH, PROTOCOL_PATH, CONTRACT_TEST_PATH];
 const FORK_EDIT_PATHS = [
@@ -40,6 +41,7 @@ const ALLOWED_FILES = new Set([
   ...KNOWN_CONFLICTS,
   ...FORK_EDIT_PATHS,
   SELF_PATH,
+  RUNNER_PATH,
   RELEASE_WORKFLOW_PATH,
 ]);
 const PROTOCOL_OFFSET = 10_000;
@@ -127,6 +129,28 @@ function replaceOnce(source, pattern, replacement, label) {
 
 function appendGlobal(pattern) {
   return pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
+}
+
+function describeContract() {
+  return {
+    allowedPaths: [...ALLOWED_FILES].sort(),
+    knownConflictResolutions: [
+      `${AGENTS_PATH}: take the fork's version; an upstream edit to it in the range escalates instead`,
+      `${PROTOCOL_PATH}: ${grouped(PROTOCOL_OFFSET)} + upstream's value`,
+      `${CONTRACT_TEST_PATH}: the fork's value true, the bare upstream value false, upstream's own false list untouched`,
+      `a declared product edit path: a hand merge, never a mechanical resolution`,
+    ],
+    protocolRule: `HOST_DAEMON_PROTOCOL_VERSION = ${grouped(PROTOCOL_OFFSET)} + upstream's value; the contract test asserts that value true and the bare upstream value false`,
+    verification: [
+      "git log --oneline upstream/main..HEAD carries exactly the fork's own commits",
+      "git diff --name-only upstream/main..HEAD stays inside allowedPaths",
+      "the protocol constant and the contract test assertions match protocolRule",
+      `HEAD:${AGENTS_PATH} still contains "## Fork Policy"`,
+    ],
+    push: "git push --force-with-lease=main:<the report's origin/main sha> origin HEAD:main",
+    checkout:
+      "reset --hard <new origin/main> only when the checkout is clean, on main, and at the report's origin/main sha",
+  };
 }
 
 function resolveAgents(context) {
@@ -252,7 +276,7 @@ function verify(context) {
   const unexpected = changed.filter((path) => !ALLOWED_FILES.has(path));
   if (unexpected.length > 0) {
     throw new Escalate(
-      `the rebased tip changes files the fork does not own: ${unexpected.join(", ")}`,
+      `the rebased tip changes files the fork does not own: ${unexpected.join(", ")}; declare them in ${SELF_PATH} (ALLOWED_FILES for a fork-only file, FORK_EDIT_PATHS for a product edit) or drop the change`,
     );
   }
   const missing = KNOWN_CONFLICTS.filter((path) => !changed.includes(path));
@@ -373,6 +397,14 @@ function buildReport(reason, context) {
       details.push(`stopped patch:\n${stop.out.trim().split("\n").slice(0, 120).join("\n")}`);
     }
   }
+  const contract = describeContract();
+  details.push(`allowed paths: ${contract.allowedPaths.join(", ")}`);
+  details.push(`known conflict resolutions: ${contract.knownConflictResolutions.join(" | ")}`);
+  details.push(`protocol rule: ${contract.protocolRule}`);
+  details.push(`verification: ${contract.verification.join(" | ")}`);
+  details.push(`push: ${contract.push}`);
+  details.push(`checkout: ${contract.checkout}`);
+  details.push(`contract source: ${join(repo, SELF_PATH)} --describe`);
   mkdirSync(dirname(reportPath), { recursive: true });
   writeFileSync(reportPath, `${details.join("\n")}\n`, "utf8");
   return details;
@@ -447,15 +479,19 @@ function main(context) {
 }
 
 const context = { repo, oldMain: "", upstreamTip: "", scratch, newTip: "" };
-try {
-  const summary = main(context);
-  if (summary.length > 0) process.stdout.write(`${summary}\n`);
-} catch (error) {
-  if (error instanceof Escalate) {
-    process.stdout.write(`${reportEscalation(error.message, context)}\n`);
-  } else {
-    const detail = error instanceof Error ? error.message : String(error);
-    process.stdout.write(`${reportFailure(`mechanical sync failed: ${detail}`, context)}\n`);
-    process.exitCode = 1;
+if (process.argv.includes("--describe")) {
+  process.stdout.write(`${JSON.stringify(describeContract(), null, 2)}\n`);
+} else {
+  try {
+    const summary = main(context);
+    if (summary.length > 0) process.stdout.write(`${summary}\n`);
+  } catch (error) {
+    if (error instanceof Escalate) {
+      process.stdout.write(`${reportEscalation(error.message, context)}\n`);
+    } else {
+      const detail = error instanceof Error ? error.message : String(error);
+      process.stdout.write(`${reportFailure(`mechanical sync failed: ${detail}`, context)}\n`);
+      process.exitCode = 1;
+    }
   }
 }
