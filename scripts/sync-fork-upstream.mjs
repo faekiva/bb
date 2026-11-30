@@ -13,6 +13,14 @@ const RELEASE_WORKFLOW_PATH = ".github/workflows/fork-bb-app-release.yml";
 const KNOWN_CONFLICTS = [AGENTS_PATH, PROTOCOL_PATH, CONTRACT_TEST_PATH];
 const FORK_EDIT_PATHS = [
   "docs/configuration.md",
+  "plugins/provider-pi/src/bridge/bridge.interruption-recovery.test.ts",
+  "plugins/provider-pi/src/bridge/fake-pi-rpc.mjs",
+  "plugins/provider-pi/src/bridge/rpc-session.settlement.test.ts",
+  "plugins/provider-pi/src/bridge/rpc-session.ts",
+  "plugins/provider-pi/src/bridge/run-settlement.test.ts",
+  "plugins/provider-pi/src/bridge/run-settlement.ts",
+  "plugins/provider-pi/src/delta-translation.test.ts",
+  "plugins/provider-pi/src/delta-translation.ts",
   "plugins/thread-list/PLUGIN_OVERVIEW.md",
   "plugins/thread-list/app.test.tsx",
   "plugins/thread-list/app/dnd/useSectionThreadDnd.ts",
@@ -185,7 +193,7 @@ function resolveKnownConflict(path, context) {
   if (path === CONTRACT_TEST_PATH) return resolveContractTest(context);
   if (FORK_EDIT_PATHS.includes(path)) {
     throw new Escalate(
-      `upstream changed ${path}, which the fork edits for day grouping; merge the two by hand`,
+      `upstream changed ${path}, which the fork edits; merge the two by hand`,
     );
   }
   throw new Escalate(`no documented resolution for ${path}`);
