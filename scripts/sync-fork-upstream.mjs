@@ -13,7 +13,10 @@ const RUNNER_PATH = "scripts/run-sync-fork-upstream.mjs";
 const RELEASE_WORKFLOW_PATH = ".github/workflows/fork-bb-app-release.yml";
 const KNOWN_CONFLICTS = [AGENTS_PATH, PROTOCOL_PATH, CONTRACT_TEST_PATH];
 const FORK_EDIT_PATHS = [
+  "apps/server/src/services/plugins/builtin-registry.ts",
   "docs/configuration.md",
+  "packages/bundled-plugins/package.json",
+  "plugins/bb-official.json",
   "plugins/provider-pi/src/bridge/bridge.interruption-recovery.test.ts",
   "plugins/provider-pi/src/bridge/fake-pi-rpc.mjs",
   "plugins/provider-pi/src/bridge/rpc-session.settlement.test.ts",
@@ -22,6 +25,16 @@ const FORK_EDIT_PATHS = [
   "plugins/provider-pi/src/bridge/run-settlement.ts",
   "plugins/provider-pi/src/delta-translation.test.ts",
   "plugins/provider-pi/src/delta-translation.ts",
+  "plugins/requirements-inline/PLUGIN_OVERVIEW.md",
+  "plugins/requirements-inline/app.test.tsx",
+  "plugins/requirements-inline/app.tsx",
+  "plugins/requirements-inline/contract.ts",
+  "plugins/requirements-inline/package.json",
+  "plugins/requirements-inline/server.test.ts",
+  "plugins/requirements-inline/server.ts",
+  "plugins/requirements-inline/skills/requirements-inline/SKILL.md",
+  "plugins/requirements-inline/tsconfig.json",
+  "plugins/requirements-inline/vitest.config.ts",
   "plugins/thread-list/PLUGIN_OVERVIEW.md",
   "plugins/thread-list/app.test.tsx",
   "plugins/thread-list/app/dnd/useSectionThreadDnd.ts",
@@ -36,6 +49,8 @@ const FORK_EDIT_PATHS = [
   "plugins/thread-list/app/preferences/atoms.ts",
   "plugins/thread-list/shared/preferences.ts",
   "plugins/thread-list/skills/thread-list/SKILL.md",
+  "pnpm-lock.yaml",
+  "scripts/forkable-plugins.json",
 ];
 const ALLOWED_FILES = new Set([
   ...KNOWN_CONFLICTS,
