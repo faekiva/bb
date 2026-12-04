@@ -11,6 +11,8 @@ const AGENTS_PATH = "AGENTS.md";
 const SELF_PATH = "scripts/sync-fork-upstream.mjs";
 const RUNNER_PATH = "scripts/run-sync-fork-upstream.mjs";
 const RELEASE_WORKFLOW_PATH = ".github/workflows/fork-bb-app-release.yml";
+const PR_GATE_WORKFLOW_PATH = ".github/workflows/fork-pr-gate.yml";
+const PR_GATE_SCOPE_PATH = ".github/fork-pr-gate/select-scope.mjs";
 const KNOWN_CONFLICTS = [AGENTS_PATH, PROTOCOL_PATH, CONTRACT_TEST_PATH];
 const FORK_EDIT_PATHS = [
   "apps/server/src/services/plugins/builtin-registry.ts",
@@ -64,6 +66,8 @@ const ALLOWED_FILES = new Set([
   SELF_PATH,
   RUNNER_PATH,
   RELEASE_WORKFLOW_PATH,
+  PR_GATE_WORKFLOW_PATH,
+  PR_GATE_SCOPE_PATH,
 ]);
 const PROTOCOL_OFFSET = 10_000;
 const CONFLICT_ROUND_LIMIT = 20;
