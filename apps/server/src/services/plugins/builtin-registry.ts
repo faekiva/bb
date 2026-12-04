@@ -245,6 +245,11 @@ export const BUILTIN_PLUGINS = [
     pluginId: "bb--server-switcher",
     defaultEnabled: false,
   },
+  {
+    name: "requirements-inline",
+    pluginId: "requirements-inline",
+    defaultEnabled: true,
+  },
 ].map((plugin): BundledPluginDefinition => ({
   ...plugin,
   autoInstall: true,
