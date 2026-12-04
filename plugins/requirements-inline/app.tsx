@@ -11,19 +11,22 @@ import { Icon } from "@/components/ui/icon";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { requirementsInlineRpcContract } from "./contract.js";
+import { parseRequirementsDocument, planSlugFromPath } from "./document.js";
+import {
+  ACTION_CLASS,
+  CHIP_CLASS,
+  StructuredEditor,
+} from "./entries-editor.js";
 
 const REALTIME_CHANNEL = "requirements-inline";
 const NO_FILES: readonly RequirementsFile[] = [];
 const NO_DRAFTS: Record<string, Draft> = {};
-const CHIP_CLASS =
-  "inline-flex min-w-0 max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-2xs";
-const ACTION_CLASS =
-  "inline-flex h-6 items-center rounded-md px-2 text-xs font-medium transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50";
 
 type ListResult = StandardSchemaV1InferOutput<
   (typeof requirementsInlineRpcContract)["list"]["output"]
 >;
 type RequirementsFile = ListResult["files"][number];
+type ViewMode = "structured" | "raw";
 
 interface Draft {
   text: string;
@@ -39,6 +42,12 @@ interface Conflict {
   threadId: string;
   path: string;
   currentSha256: string | null;
+}
+
+interface View {
+  path: string | null;
+  mode: ViewMode;
+  notice: string | null;
 }
 
 function errorMessage(error: unknown): string {
@@ -69,6 +78,15 @@ function touchLabel(touch: RequirementsFile["touch"]): string {
   }
 }
 
+function issueText(
+  issues: readonly { line: number; message: string }[],
+): string | null {
+  const [first] = issues;
+  if (first === undefined) return null;
+  const more = issues.length > 1 ? ` (+${String(issues.length - 1)} more)` : "";
+  return `Line ${String(first.line)}: ${first.message}${more}`;
+}
+
 function RequirementsEditor({
   threadId,
   environment,
@@ -90,6 +108,11 @@ function RequirementsEditor({
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [view, setView] = useState<View>({
+    path: null,
+    mode: "structured",
+    notice: null,
+  });
 
   const active = useMemo(
     () => files.find((file) => file.path === selectedPath) ?? files[0] ?? null,
@@ -98,6 +121,15 @@ function RequirementsEditor({
   const threadDrafts = drafts.threadId === threadId ? drafts.byPath : NO_DRAFTS;
   const activeDraft = active === null ? undefined : threadDrafts[active.path];
   const activeText = activeDraft?.text ?? active?.content ?? "";
+  const planSlug = active === null ? "" : planSlugFromPath(active.path);
+  const document = useMemo(
+    () => parseRequirementsDocument(activeText, planSlug),
+    [activeText, planSlug],
+  );
+  const canEditStructured = document.issues.length === 0;
+  const mode = view.path === active?.path ? view.mode : "structured";
+  const notice = view.path === active?.path ? view.notice : null;
+  const isRaw = mode === "raw" || !canEditStructured;
   const isDirty =
     active !== null &&
     activeDraft !== undefined &&
@@ -194,11 +226,24 @@ function RequirementsEditor({
               ? "This file changed on disk since you opened it."
               : "Unsaved changes"
             : touchLabel(active.touch);
+  const issue = issueText(document.issues);
 
   return (
     <div
       data-requirements-inline=""
       className="flex shrink-0 flex-col border-b border-border-hairline"
+      onKeyDown={(event) => {
+        if (event.key !== "s" || !(event.metaKey || event.ctrlKey)) return;
+        event.preventDefault();
+        if (!isDirty || isSaving) return;
+        void save(
+          active.path,
+          activeText,
+          activeConflict !== null
+            ? activeConflict.currentSha256
+            : (activeDraft?.baseSha256 ?? active.sha256),
+        );
+      }}
     >
       <div className="flex h-9 items-center gap-2 px-3">
         <Icon
@@ -281,30 +326,78 @@ function RequirementsEditor({
             </p>
           )}
 
-          <Textarea
-            aria-label={`Edit ${active.path}`}
-            value={activeText}
-            spellCheck={false}
-            onChange={(event) => {
-              editDraft(
-                active.path,
-                event.target.value,
-                activeDraft?.baseSha256 ?? active.sha256,
-              );
-            }}
-            onKeyDown={(event) => {
-              if (event.key !== "s" || !(event.metaKey || event.ctrlKey))
-                return;
-              event.preventDefault();
-              if (!isDirty || isSaving) return;
-              void save(
-                active.path,
-                activeText,
-                activeDraft?.baseSha256 ?? active.sha256,
-              );
-            }}
-            className="max-h-72 min-h-40 font-mono text-xs"
-          />
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-2xs text-muted-foreground">
+              {isRaw
+                ? "Raw markdown"
+                : `${String(document.entries.length)} ${document.entries.length === 1 ? "entry" : "entries"}`}
+            </span>
+            <button
+              type="button"
+              aria-pressed={isRaw}
+              onClick={() => {
+                if (isRaw) {
+                  if (!canEditStructured) {
+                    setView({
+                      path: active.path,
+                      mode: "raw",
+                      notice: `Structured editing is off until the markdown parses — ${issue ?? "fix the file here"}.`,
+                    });
+                    return;
+                  }
+                  setView({ path: active.path, mode: "structured", notice: null });
+                  return;
+                }
+                setView({ path: active.path, mode: "raw", notice: null });
+              }}
+              className={cn(
+                ACTION_CLASS,
+                "text-muted-foreground hover:bg-state-hover hover:text-foreground",
+              )}
+            >
+              {isRaw ? "Structured view" : "Edit raw markdown"}
+            </button>
+          </div>
+
+          {isRaw ? (
+            <Textarea
+              aria-label={`Edit ${active.path}`}
+              value={activeText}
+              spellCheck={false}
+              onChange={(event) => {
+                editDraft(
+                  active.path,
+                  event.target.value,
+                  activeDraft?.baseSha256 ?? active.sha256,
+                );
+              }}
+              className="max-h-72 min-h-40 font-mono text-xs"
+            />
+          ) : (
+            <StructuredEditor
+              text={activeText}
+              planSlug={planSlug}
+              onChange={(text) => {
+                editDraft(
+                  active.path,
+                  text,
+                  activeDraft?.baseSha256 ?? active.sha256,
+                );
+              }}
+            />
+          )}
+
+          {isRaw && !canEditStructured ? (
+            <p className="text-2xs text-attention-foreground" role="status">
+              Raw markdown only until the file parses — {issue}
+            </p>
+          ) : null}
+
+          {notice !== null ? (
+            <p className="text-2xs text-attention-foreground" role="status">
+              {notice}
+            </p>
+          ) : null}
 
           <div className="flex items-center justify-between gap-2">
             <span
