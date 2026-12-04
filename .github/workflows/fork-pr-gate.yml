@@ -1,0 +1,163 @@
+# Fork-only. This is the one gate a pull request against this fork's `main`
+# can pass: upstream's `CI` and `Version Lockstep` queue forever on Blacksmith
+# runner labels this fork does not have, and `PR Gate` startup-fails on
+# upstream itself (0 jobs created on 100 consecutive runs), so none of them can
+# be a required check here. Those workflows are disabled on this repository;
+# this file replaces them as the gate, and
+# `.github/workflows/fork-bb-app-release.yml` stays untouched as the fork's
+# release pipeline.
+#
+# `land` gates on branch protection, so this is a required check: the job name
+# below (`Plugin gate`) is the required status context. It must therefore
+# report on every pull request, including one that changes nothing it covers —
+# a required check that never reports blocks the merge instead of passing it.
+#
+# Scope comes from `.github/fork-pr-gate/select-scope.mjs`, in two tiers sized
+# for a 4-core `ubuntu-latest`: lint and typecheck for every plugin when
+# anything shared moves, and the vitest suites for the plugins and packages a
+# pull request touches. The suite set is the fork's own surface — the same
+# `test`, `lint`, and `typecheck` scripts a contributor runs locally — not a
+# copy of upstream's full matrix, which needs 8-vCPU runners to stay inside the
+# suites' own timeouts.
+name: Fork PR gate
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  NODE_VERSION: "22.x"
+  PNPM_VERSION: "9.15.0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-pr-gate-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    name: Plugin gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+
+      - name: Check the scope selector
+        run: node .github/fork-pr-gate/select-scope.mjs --self-test
+
+      - name: Select scope from the changed paths
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -n "$BASE_SHA" && "$BASE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA" || echo "::warning::could not fetch $BASE_SHA; running every check"
+          fi
+          node .github/fork-pr-gate/select-scope.mjs --base "$BASE_SHA" --head HEAD
+
+      # Every step below is conditional on the decision above, so a selector
+      # that stops reporting would skip them all and hand back a green check
+      # that tested nothing.
+      - name: Require a scope decision
+        env:
+          NEEDS_WORK: ${{ steps.scope.outputs.needs_work }}
+        run: |
+          case "$NEEDS_WORK" in
+            0|1) ;;
+            *)
+              echo "::error::select-scope reported needs_work='$NEEDS_WORK'; the gate cannot tell whether it should run."
+              exit 1
+              ;;
+          esac
+
+      - name: Setup workspace tools
+        if: steps.scope.outputs.needs_work != '0'
+        uses: ./.github/actions/setup-workspace-tools
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          pnpm-version: ${{ env.PNPM_VERSION }}
+
+      - name: Restore pnpm store
+        if: steps.scope.outputs.needs_work != '0'
+        id: pnpm-cache
+        continue-on-error: true
+        uses: ./.github/actions/cache-pnpm
+
+      - name: Install dependencies
+        if: steps.scope.outputs.needs_work != '0'
+        timeout-minutes: 20
+        env:
+          PNPM_CACHE_RESTORE_OUTCOME: ${{ steps.pnpm-cache.outcome }}
+        run: |
+          bash .github/actions/setup-workspace/install-dependencies.sh --ignore-scripts \
+            --filter bb --filter '@bb/app...' --filter '@bb/db...' --filter 'bb-plugin-*...'
+
+      # `--ignore-scripts` keeps Electron and Expo out of the install, which
+      # also skips better-sqlite3's own build. `ensure-native-modules` repairs
+      # the copy packages/db loads; plugin suites import their own copy, so the
+      # rebuild has to run per workspace project.
+      - name: Install native modules
+        if: steps.scope.outputs.needs_work != '0'
+        timeout-minutes: 10
+        run: pnpm -r rebuild better-sqlite3
+
+      # Plugins typecheck and test against `@get-bb/plugin-sdk`'s generated
+      # `bundled-types/` and `dist/`. Upstream declares those dependencies per
+      # package in turbo.json, so a plugin with no entry of its own (a fork's
+      # own plugin, or a new one) races the SDK build and fails to resolve the
+      # module. Build the shared artifacts once, up front, for every scope.
+      - name: Prepare plugin SDK artifacts
+        if: steps.scope.outputs.needs_work != '0'
+        timeout-minutes: 15
+        run: >
+          pnpm exec turbo run build build:types
+          --filter=@get-bb/plugin-sdk --output-logs=new-only --summarize=false
+
+      # The Pi provider's runtime regressions exec a real Bun runtime and fail
+      # outright without it, which is why upstream's plugin shards install it.
+      - name: Setup Bun
+        if: steps.scope.outputs.test_dirs != ''
+        timeout-minutes: 4
+        uses: ./.github/actions/setup-bun
+        with:
+          version: "1.3.14"
+
+      - name: Lint
+        if: steps.scope.outputs.check_dirs != ''
+        env:
+          TASK_DIRS: ${{ steps.scope.outputs.check_dirs }}
+        run: |
+          filters=()
+          for dir in $TASK_DIRS; do filters+=("--filter=./$dir"); done
+          pnpm exec turbo run lint "${filters[@]}" --continue --output-logs=new-only --summarize=false
+
+      - name: Typecheck
+        if: steps.scope.outputs.check_dirs != ''
+        timeout-minutes: 25
+        env:
+          TASK_DIRS: ${{ steps.scope.outputs.check_dirs }}
+        run: |
+          filters=()
+          for dir in $TASK_DIRS; do filters+=("--filter=./$dir"); done
+          pnpm exec turbo run typecheck "${filters[@]}" --continue --output-logs=new-only --summarize=false
+
+      - name: Test
+        if: steps.scope.outputs.test_dirs != ''
+        timeout-minutes: 25
+        env:
+          TASK_DIRS: ${{ steps.scope.outputs.test_dirs }}
+          VITEST_MAX_WORKERS: "2"
+        run: |
+          filters=()
+          for dir in $TASK_DIRS; do filters+=("--filter=./$dir"); done
+          pnpm exec turbo run test "${filters[@]}" --continue --concurrency=2 --output-logs=new-only --summarize=false
