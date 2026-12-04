@@ -208,5 +208,9 @@
   "storage-retention": {
     "category": "tasks-and-workflows",
     "screenshots": []
+  },
+  "requirements-inline": {
+    "category": "file-viewers-and-editors",
+    "screenshots": []
   }
 }
