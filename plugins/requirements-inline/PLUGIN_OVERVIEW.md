@@ -10,7 +10,7 @@ Edit a plan's acceptance criteria in the thread that is working on them.
 
 The plugin reads the thread's own event log for file reads and edits, so it lists files this thread's agent actually touched, and only inside the thread's workspace. Files outside that workspace are ignored rather than read from disk.
 
-Writes that go through a shell command rather than the agent's edit tools are caught too, three ways: a command that names a `requirements.md` path is matched (resolved against the command's own directory), a thread that runs commands makes the plugin list the workspace for `requirements.md` files it has not seen yet, and every known file's SHA-256 is compared between reads, so content that moved without any matching event still shows as edited.
+Writes that go through a shell command rather than the agent's edit tools are caught too, three ways: a command that names a `requirements.md` path is matched (resolved against the command's own directory), every known file's SHA-256 is compared between reads so content that moved without any matching event still shows as edited, and a `requirements.md` the plugin has never seen is adopted only when something changed it during the thread — its mtime is newer than the thread's first event, or its bytes differ from the ones the plugin first recorded. A file that merely exists in the workspace is never listed.
 
 Saving is a version-checked write: the plugin compares the file's SHA-256 with the one it opened, so a concurrent agent write is reported as a conflict.
 

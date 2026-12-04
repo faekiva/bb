@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import plugin from "./server.js";
 
 const THREAD_ID = "thr-1";
@@ -72,13 +72,18 @@ function shaFor(path: string, content: string): string {
   return `sha-${path}:${content.length}`;
 }
 
-function readResult(path: string, content: string): ReadResult {
+function readResult(
+  path: string,
+  content: string,
+  modifiedAtMs?: number,
+): ReadResult {
   return {
     path,
     content,
     contentEncoding: "utf8",
     sizeBytes: content.length,
     sha256: shaFor(path, content),
+    ...(modifiedAtMs === undefined ? {} : { modifiedAtMs }),
   };
 }
 
@@ -130,6 +135,7 @@ function setup(options: {
   events?: readonly EventRow[];
   environmentPath?: string | null;
   files?: Record<string, string>;
+  mtimes?: Record<string, number>;
   write?: (input: { expectedSha256?: string | null }) => WriteResult;
   discovered?: readonly string[];
 }) {
@@ -171,7 +177,7 @@ function setup(options: {
         read: async ({ path }: { path: string }) => {
           const content = files[path];
           if (content === undefined) throw new Error(`no such file: ${path}`);
-          return readResult(path, content);
+          return readResult(path, content, options.mtimes?.[path]);
         },
         listPaths: async () => {
           discoveries.push(ROOT_PATH);
@@ -211,6 +217,22 @@ function setup(options: {
     events,
     files,
   });
+}
+
+interface ListedFile {
+  path: string;
+  content: string;
+  sha256: string;
+  touchedAtMs: number;
+  touch: string;
+}
+
+async function listFiles(fake: ReturnType<typeof setup>): Promise<ListedFile[]> {
+  const result = (await fake.harness.callRpc("list", {
+    threadId: THREAD_ID,
+    environmentId: ENVIRONMENT_ID,
+  })) as { files: ListedFile[] };
+  return result.files;
 }
 
 describe("requirements inline server", () => {
@@ -442,12 +464,12 @@ describe("requirements inline server", () => {
   });
 
   it("finds a requirements.md written by a command that never names it", async () => {
+    const gamma = `${ROOT_PATH}/.agents/plans/gamma/requirements.md`;
     const fake = setup({
       events: [bashTool(1, 2_000, "python3 rewrite_criteria.py", ROOT_PATH)],
       discovered: [".agents/plans/gamma/requirements.md", "src/notes.md"],
-      files: {
-        [`${ROOT_PATH}/.agents/plans/gamma/requirements.md`]: "gamma",
-      },
+      mtimes: { [gamma]: 2_500 },
+      files: { [gamma]: "gamma" },
     });
 
     const result = (await fake.harness.callRpc("list", {
@@ -458,6 +480,110 @@ describe("requirements inline server", () => {
     expect(fake.discoveries).toHaveLength(1);
     expect(result.files.map((file) => [file.path, file.touch])).toEqual([
       [".agents/plans/gamma/requirements.md", "touched"],
+    ]);
+  });
+
+  it("lists nothing for requirements.md files that only exist in a workspace a command ran in", async () => {
+    const alpha = `${ROOT_PATH}/.agents/plans/alpha/requirements.md`;
+    const beta = `${ROOT_PATH}/.agents/plans/beta/requirements.md`;
+    const fake = setup({
+      events: [bashTool(1, 5_000, "git status", ROOT_PATH)],
+      discovered: [
+        ".agents/plans/alpha/requirements.md",
+        ".agents/plans/beta/requirements.md",
+      ],
+      mtimes: { [alpha]: 1_000, [beta]: 4_999 },
+      files: { [alpha]: "alpha", [beta]: "beta" },
+    });
+
+    expect(await listFiles(fake)).toEqual([]);
+    expect(fake.discoveries).toHaveLength(1);
+  });
+
+  it("lists a requirements.md whose bytes changed since the plugin first saw it", async () => {
+    vi.useFakeTimers();
+    try {
+      const gamma = `${ROOT_PATH}/.agents/plans/gamma/requirements.md`;
+      vi.setSystemTime(50_000);
+      const fake = setup({
+        events: [bashTool(1, 2_000, "python3 rewrite_criteria.py", ROOT_PATH)],
+        discovered: [".agents/plans/gamma/requirements.md"],
+        mtimes: { [gamma]: 1_000 },
+        files: { [gamma]: "gamma" },
+      });
+
+      expect(await listFiles(fake)).toEqual([]);
+
+      vi.setSystemTime(90_000);
+      fake.files[gamma] = "gamma, rewritten";
+      fake.events.push(
+        bashTool(2, 80_000, "python3 rewrite_criteria.py", ROOT_PATH),
+      );
+
+      expect(await listFiles(fake)).toEqual([
+        {
+          path: ".agents/plans/gamma/requirements.md",
+          content: "gamma, rewritten",
+          sha256: shaFor(gamma, "gamma, rewritten"),
+          touchedAtMs: 90_000,
+          touch: "touched",
+        },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lists a requirements.md whose mtime is newer than the thread's first event", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(60_000);
+      const gamma = `${ROOT_PATH}/.agents/plans/gamma/requirements.md`;
+      const fake = setup({
+        events: [bashTool(1, 2_000, "python3 rewrite_criteria.py", ROOT_PATH)],
+        discovered: [".agents/plans/gamma/requirements.md"],
+        mtimes: { [gamma]: 2_500 },
+        files: { [gamma]: "gamma" },
+      });
+
+      expect(await listFiles(fake)).toEqual([
+        {
+          path: ".agents/plans/gamma/requirements.md",
+          content: "gamma",
+          sha256: shaFor(gamma, "gamma"),
+          touchedAtMs: 60_000,
+          touch: "touched",
+        },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps requirements.md files with no evidence out of the twelve listed slots", async () => {
+    const discovered = Array.from(
+      { length: 20 },
+      (_, index) => `.agents/plans/plan-${index}/requirements.md`,
+    );
+    const real = `${ROOT_PATH}/.agents/plans/real/requirements.md`;
+    const files: Record<string, string> = { [real]: "real" };
+    const mtimes: Record<string, number> = { [real]: 500 };
+    for (const path of discovered) {
+      files[`${ROOT_PATH}/${path}`] = `body of ${path}`;
+      mtimes[`${ROOT_PATH}/${path}`] = 500;
+    }
+    const fake = setup({
+      events: [
+        readTool(1, 3_000, ".agents/plans/real/requirements.md"),
+        bashTool(2, 4_000, "ls .agents/plans", ROOT_PATH),
+      ],
+      discovered,
+      files,
+      mtimes,
+    });
+
+    expect((await listFiles(fake)).map((file) => file.path)).toEqual([
+      ".agents/plans/real/requirements.md",
     ]);
   });
 
