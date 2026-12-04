@@ -16,6 +16,8 @@ const TRACKED_FILE_LIMIT = 60;
 const READ_FILE_LIMIT = 16;
 const DISCOVERY_LIMIT = 1_000;
 const DISCOVERY_COOLDOWN_MS = 10_000;
+const DISCOVERY_PROBE_CONCURRENCY = 8;
+const DISCOVERY_BASELINE_LIMIT = 200;
 const FILE_BYTE_LIMIT = 1_000_000;
 const EVENT_PAGE_SIZE = "100";
 const INITIAL_SCAN_PAGE_LIMIT = 12;
@@ -67,14 +69,22 @@ interface TouchedFile {
 interface ThreadTouches {
   rootPath: string;
   files: Map<string, TouchedFile>;
+  discovered: Map<string, DiscoveredBaseline>;
   newestSeq: number | null;
+  threadStartMs: number | null;
   discoveryPending: boolean;
   lastDiscoveryAtMs: number;
+}
+
+interface DiscoveredBaseline {
+  sha256: string;
+  modifiedAtMs: number | null;
 }
 
 interface FileText {
   content: string;
   sha256: string;
+  modifiedAtMs: number | null;
 }
 
 interface RequirementsFile {
@@ -182,6 +192,25 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+async function forEachConcurrent<T>(
+  items: readonly T[],
+  concurrency: number,
+  run: (item: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const workerCount = Math.min(concurrency, items.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    for (;;) {
+      const index = next;
+      next += 1;
+      const item = items[index];
+      if (item === undefined) return;
+      await run(item);
+    }
+  });
+  await Promise.all(workers);
+}
+
 export default function requirementsInlinePlugin(bb: BbPluginApi): void {
   const threads = new Map<string, ThreadTouches>();
 
@@ -207,6 +236,10 @@ export default function requirementsInlinePlugin(bb: BbPluginApi): void {
         continue;
       }
       const item = event.data.item;
+      touches.threadStartMs =
+        touches.threadStartMs === null
+          ? event.createdAt
+          : Math.min(touches.threadStartMs, event.createdAt);
       if (item.type === "commandExecution") touches.discoveryPending = true;
       for (const touched of itemTouches(item)) {
         const relative = relativeInWorkspace(
@@ -299,7 +332,9 @@ export default function requirementsInlinePlugin(bb: BbPluginApi): void {
         : {
             rootPath,
             files: new Map(),
+            discovered: new Map(),
             newestSeq: null,
+            threadStartMs: null,
             discoveryPending: false,
             lastDiscoveryAtMs: 0,
           };
@@ -335,7 +370,11 @@ export default function requirementsInlinePlugin(bb: BbPluginApi): void {
       });
       if (file.contentEncoding !== "utf8") return null;
       if (file.sizeBytes > FILE_BYTE_LIMIT) return null;
-      return { content: file.content, sha256: file.sha256 };
+      return {
+        content: file.content,
+        sha256: file.sha256,
+        modifiedAtMs: file.modifiedAtMs ?? null,
+      };
     } catch (error) {
       bb.log.debug(`Could not read ${absolutePath}: ${errorMessage(error)}`);
       return null;
@@ -382,37 +421,95 @@ export default function requirementsInlinePlugin(bb: BbPluginApi): void {
     }
   }
 
+  function pruneDiscovered(touches: ThreadTouches): void {
+    if (touches.discovered.size <= DISCOVERY_BASELINE_LIMIT) return;
+    for (const path of touches.discovered.keys()) {
+      if (touches.discovered.size <= DISCOVERY_BASELINE_LIMIT) return;
+      touches.discovered.delete(path);
+    }
+  }
+
+  function changedAfterThreadStart(
+    touches: ThreadTouches,
+    modifiedAtMs: number | null,
+  ): boolean {
+    if (modifiedAtMs === null || touches.threadStartMs === null) return false;
+    return modifiedAtMs > touches.threadStartMs;
+  }
+
+  async function adoptDiscoveredFiles(
+    workspace: Workspace,
+    touches: ThreadTouches,
+    now: number,
+    probes: Map<string, FileText>,
+  ): Promise<void> {
+    const fresh = (await discoverRequirements(workspace)).filter(
+      (path) => !touches.files.has(path) && !probes.has(path),
+    );
+    await forEachConcurrent(
+      fresh,
+      DISCOVERY_PROBE_CONCURRENCY,
+      async (path) => {
+        const absolutePath = absolutePathFor(workspace, path);
+        if (absolutePath === null) return;
+        const file = await readTextFile(workspace, absolutePath);
+        if (file !== null) probes.set(path, file);
+      },
+    );
+    for (const path of fresh) {
+      const file = probes.get(path);
+      if (file === undefined) continue;
+      const baseline = touches.discovered.get(path);
+      const changed =
+        baseline === undefined
+          ? changedAfterThreadStart(touches, file.modifiedAtMs)
+          : baseline.sha256 !== file.sha256;
+      if (baseline === undefined || changed) {
+        touches.discovered.delete(path);
+        touches.discovered.set(path, {
+          sha256: file.sha256,
+          modifiedAtMs: file.modifiedAtMs,
+        });
+      }
+      if (!changed) continue;
+      touches.files.set(path, {
+        path,
+        touch: "touched",
+        touchedAtMs: now,
+        sha256: file.sha256,
+      });
+    }
+    pruneDiscovered(touches);
+  }
+
   async function reconcileWorkspace(
     workspace: Workspace,
     touches: ThreadTouches,
     now: number,
   ): Promise<Map<string, FileText>> {
     const contents = new Map<string, FileText>();
+    const probes = new Map<string, FileText>();
     if (
       touches.discoveryPending &&
       now - touches.lastDiscoveryAtMs >= DISCOVERY_COOLDOWN_MS
     ) {
       touches.lastDiscoveryAtMs = now;
       touches.discoveryPending = false;
-      for (const path of await discoverRequirements(workspace)) {
-        if (touches.files.has(path)) continue;
-        touches.files.set(path, {
-          path,
-          touch: "touched",
-          touchedAtMs: now,
-          sha256: null,
-        });
-      }
+      await adoptDiscoveredFiles(workspace, touches, now, probes);
       pruneTouches(touches);
     }
     const candidates = [...touches.files.values()]
       .sort((left, right) => right.touchedAtMs - left.touchedAtMs)
       .slice(0, READ_FILE_LIMIT);
     for (const entry of candidates) {
-      const absolutePath = absolutePathFor(workspace, entry.path);
-      if (absolutePath === null) continue;
-      const file = await readTextFile(workspace, absolutePath);
-      if (file === null) continue;
+      let file = probes.get(entry.path);
+      if (file === undefined) {
+        const absolutePath = absolutePathFor(workspace, entry.path);
+        if (absolutePath === null) continue;
+        const read = await readTextFile(workspace, absolutePath);
+        if (read === null) continue;
+        file = read;
+      }
       contents.set(entry.path, file);
       if (entry.sha256 === null) {
         entry.sha256 = file.sha256;
