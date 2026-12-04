@@ -15,7 +15,30 @@ type SaveOutput = StandardSchemaV1InferOutput<
 
 const THREAD_ID = "thr-1";
 const FILE_PATH = ".agents/plans/alpha/requirements.md";
-const FILE_CONTENT = "# Requirements\n\n- one\n";
+const FILE_CONTENT = `---
+type: Requirements
+title: "alpha"
+---
+
+# Alpha requirements
+
+\`\`\`gherkin
+@draft @functional
+Scenario: 01-first-thing — the first thing holds
+  Given a starting state
+  When the reader looks
+  Then it holds
+\`\`\`
+
+## Trailing prose
+
+Kept as written.
+`;
+
+const BROKEN_CONTENT = FILE_CONTENT.replace(
+  "Scenario: 01-first-thing — the first thing holds",
+  "Scenario: the first thing holds",
+);
 
 function requirementsFile(overrides: Record<string, unknown> = {}) {
   return {
@@ -56,14 +79,30 @@ function render(options: {
   );
 }
 
-async function openEditor(slot: ReturnType<typeof render>) {
+async function openEditor(
+  slot: ReturnType<typeof render>,
+  options: { expectEntries?: boolean } = {},
+) {
   await waitFor(() => {
     expect(slot.queryByText("Requirements")).not.toBeNull();
   });
   fireEvent.click(slot.getByRole("button", { name: "Expand requirements" }));
+  const expectEntries = options.expectEntries ?? true;
   await waitFor(() => {
-    expect(slot.queryByRole("textbox")).not.toBeNull();
+    expect(
+      expectEntries
+        ? slot.queryByText("01")
+        : slot.queryByRole("textbox", { name: `Edit ${FILE_PATH}` }),
+    ).not.toBeNull();
   });
+}
+
+function savedContent(slot: ReturnType<typeof render>): string | undefined {
+  const call = slot.inspection.rpcCalls.filter(
+    (candidate) => candidate.method === "save",
+  ).at(-1);
+  const input = call?.input as { content?: string } | undefined;
+  return input?.content;
 }
 
 describe("requirements inline row", () => {
@@ -88,12 +127,16 @@ describe("requirements inline row", () => {
     expect(slot.container.textContent).toBe("");
   });
 
-  it("shows the touched file and its content in the editor", async () => {
+  it("shows the file's entries as structured blocks by default", async () => {
     const slot = render({});
     await openEditor(slot);
+    expect(slot.getByText("first-thing")).toBeTruthy();
     expect(
-      slot.getByRole("textbox", { name: `Edit ${FILE_PATH}` }),
-    ).toHaveProperty("value", FILE_CONTENT);
+      slot.getByText("the first thing holds"),
+    ).toBeTruthy();
+    expect(slot.getByText("@functional")).toBeTruthy();
+    expect(slot.getByText("a starting state")).toBeTruthy();
+    expect(slot.queryByRole("textbox", { name: `Edit ${FILE_PATH}` })).toBeNull();
     expect(slot.getAllByText(FILE_PATH).length).toBeGreaterThan(0);
   });
 
@@ -103,14 +146,59 @@ describe("requirements inline row", () => {
     expect(slot.getByText("Touched in this thread")).toBeTruthy();
   });
 
+  it("keeps unmodelled prose one click away", async () => {
+    const slot = render({});
+    await openEditor(slot);
+    expect(slot.queryByText(/Kept as written\./)).toBeNull();
+    fireEvent.click(
+      slot.getAllByRole("button", {
+        name: "Show text the editor does not model",
+      })[1]!,
+    );
+    expect(slot.getByText(/Kept as written\./)).toBeTruthy();
+  });
+
+  it("switches to the whole markdown file and back", async () => {
+    const slot = render({});
+    await openEditor(slot);
+    fireEvent.click(slot.getByRole("button", { name: "Edit raw markdown" }));
+    const textarea = slot.getByRole("textbox", { name: `Edit ${FILE_PATH}` });
+    expect(textarea).toHaveProperty("value", FILE_CONTENT);
+
+    fireEvent.click(slot.getByRole("button", { name: "Structured view" }));
+    expect(slot.queryByRole("textbox", { name: `Edit ${FILE_PATH}` })).toBeNull();
+    expect(slot.getByText("first-thing")).toBeTruthy();
+  });
+
+  it("falls back to raw markdown when the file does not parse", async () => {
+    const slot = render({
+      files: [requirementsFile({ content: BROKEN_CONTENT })],
+    });
+    await openEditor(slot, { expectEntries: false });
+    const textarea = slot.getByRole("textbox", { name: `Edit ${FILE_PATH}` });
+    expect(textarea).toHaveProperty("value", BROKEN_CONTENT);
+    expect(slot.getByText(/Line 10:/)).toBeTruthy();
+
+    fireEvent.click(slot.getByRole("button", { name: "Structured view" }));
+    expect(
+      slot.getByRole("textbox", { name: `Edit ${FILE_PATH}` }),
+    ).toHaveProperty("value", BROKEN_CONTENT);
+    expect(slot.getByText(/Structured editing is off/)).toBeTruthy();
+  });
+
   it("marks an edit unsaved and saves it against the opened version", async () => {
     const slot = render({});
     await openEditor(slot);
-    fireEvent.change(slot.getByRole("textbox"), {
-      target: { value: "# Requirements\n\n- one\n- two\n" },
-    });
-    expect(slot.getByText("Unsaved changes")).toBeTruthy();
 
+    fireEvent.click(
+      slot.getByRole("button", { name: "Edit entry 01-first-thing" }),
+    );
+    fireEvent.change(slot.getByRole("textbox", { name: "Statement" }), {
+      target: { value: "the first thing still holds" },
+    });
+    fireEvent.click(slot.getByRole("button", { name: "Save entry" }));
+
+    expect(slot.getByText("Unsaved changes")).toBeTruthy();
     fireEvent.click(slot.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -124,10 +212,61 @@ describe("requirements inline row", () => {
         threadId: THREAD_ID,
         environmentId: "env-1",
         path: FILE_PATH,
-        content: "# Requirements\n\n- one\n- two\n",
+        content: FILE_CONTENT.replace(
+          "Scenario: 01-first-thing — the first thing holds",
+          "Scenario: 01-first-thing — the first thing still holds",
+        ),
         expectedSha256: "sha-1",
       },
     });
+  });
+
+  it("adds an entry with the next append-only id", async () => {
+    const slot = render({});
+    await openEditor(slot);
+
+    fireEvent.click(slot.getByRole("button", { name: "+ Add entry" }));
+    fireEvent.change(slot.getByRole("textbox", { name: "Statement" }), {
+      target: { value: "a second thing holds" },
+    });
+    fireEvent.change(slot.getByRole("textbox", { name: "Step 1 text" }), {
+      target: { value: "a starting state" },
+    });
+    fireEvent.click(slot.getByRole("button", { name: "Add entry" }));
+
+    expect(slot.getByText("Unsaved changes")).toBeTruthy();
+    fireEvent.click(slot.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(savedContent(slot)).toBeDefined();
+    });
+    expect(savedContent(slot)).toContain(
+      "```gherkin\n@functional @draft\nScenario: 02-a-second-thing-holds — a second thing holds\n  Given a starting state\n```",
+    );
+    expect(savedContent(slot)).toContain("## Trailing prose");
+  });
+
+  it("retires an entry with a reason instead of deleting it", async () => {
+    const slot = render({});
+    await openEditor(slot);
+
+    fireEvent.click(
+      slot.getByRole("button", { name: "Retire entry 01-first-thing" }),
+    );
+    fireEvent.change(slot.getByRole("textbox", { name: "Retirement reason" }), {
+      target: { value: "the successor covers it" },
+    });
+    fireEvent.click(slot.getByRole("button", { name: "Retire entry" }));
+    fireEvent.click(slot.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(savedContent(slot)).toBeDefined();
+    });
+    expect(savedContent(slot)).toContain(
+      "Scenario: ~~01-first-thing~~ — ~~the first thing holds~~",
+    );
+    expect(savedContent(slot)).toContain("  Retired: the successor covers it");
+    expect(savedContent(slot)).not.toContain("  Given a starting state");
   });
 
   it("offers an overwrite when the file changed on disk", async () => {
@@ -139,6 +278,7 @@ describe("requirements inline row", () => {
       }),
     });
     await openEditor(slot);
+    fireEvent.click(slot.getByRole("button", { name: "Edit raw markdown" }));
     fireEvent.change(slot.getByRole("textbox"), {
       target: { value: "mine" },
     });
@@ -167,6 +307,34 @@ describe("requirements inline row", () => {
         expectedSha256: "sha-disk",
       },
     });
+  });
+
+  it("saves on Cmd+S from a field inside a structured entry", async () => {
+    const slot = render({});
+    await openEditor(slot);
+    fireEvent.click(
+      slot.getByRole("button", { name: "Edit entry 01-first-thing" }),
+    );
+    const statement = slot.getByRole("textbox", { name: "Statement" });
+    fireEvent.change(statement, {
+      target: { value: "a keyboard-saved statement" },
+    });
+    fireEvent.click(slot.getByRole("button", { name: "Save entry" }));
+    fireEvent.keyDown(slot.getByRole("button", { name: "+ Add entry" }), {
+      key: "s",
+      metaKey: true,
+    });
+
+    await waitFor(() => {
+      expect(savedContent(slot)).toContain("a keyboard-saved statement");
+    });
+    expect(
+      slot.inspection.rpcCalls.some(
+        (call) =>
+          call.method === "save" &&
+          (call.input as { expectedSha256?: string }).expectedSha256 === "sha-1",
+      ),
+    ).toBe(true);
   });
 
   it("reloads when its thread's events advance", async () => {
