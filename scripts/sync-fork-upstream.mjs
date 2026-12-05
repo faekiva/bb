@@ -71,6 +71,7 @@ const ALLOWED_FILES = new Set([
 ]);
 const PROTOCOL_OFFSET = 10_000;
 const CONFLICT_ROUND_LIMIT = 20;
+const REBASE_OPTIONS = ["-c", "rerere.enabled=false"];
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 
@@ -257,9 +258,16 @@ function prepareScratch(context) {
   mustGit(["worktree", "add", "--force", "--detach", scratch, context.oldMain]);
 }
 
+function continueRebase(context) {
+  return git([...REBASE_OPTIONS, "rebase", "--continue"], context.scratch);
+}
+
 function rebase(context) {
   const resolved = new Set();
-  let result = git(["rebase", "upstream/main"], context.scratch);
+  let result = git(
+    [...REBASE_OPTIONS, "rebase", "upstream/main"],
+    context.scratch,
+  );
   let round = 0;
   while (!result.ok) {
     round += 1;
@@ -270,9 +278,17 @@ function rebase(context) {
       mustGit(["diff", "--name-only", "--diff-filter=U"], context.scratch),
     );
     if (unmerged.length === 0) {
-      throw new Escalate(
-        `rebase stopped without conflicts: ${result.err.split("\n").at(-1) ?? "(no stderr)"}`,
-      );
+      const staged = mustGit(
+        ["diff", "--cached", "--name-only"],
+        context.scratch,
+      ).trim();
+      if (staged.length === 0) {
+        throw new Escalate(
+          `rebase stopped without conflicts: ${result.err.split("\n").at(-1) ?? "(no stderr)"}`,
+        );
+      }
+      result = continueRebase(context);
+      continue;
     }
     const undocumented = unmerged.filter((path) => !KNOWN_CONFLICTS.includes(path));
     if (undocumented.length > 0) {
@@ -289,7 +305,7 @@ function rebase(context) {
       resolved.add(path);
     }
     mustGit(["add", "--", ...unmerged], context.scratch);
-    result = git(["rebase", "--continue"], context.scratch);
+    result = continueRebase(context);
   }
   return resolved;
 }
