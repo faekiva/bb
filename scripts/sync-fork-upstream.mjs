@@ -167,7 +167,7 @@ function describeContract() {
     ],
     protocolRule: `HOST_DAEMON_PROTOCOL_VERSION = ${grouped(PROTOCOL_OFFSET)} + upstream's value; the contract test asserts that value true and the bare upstream value false`,
     verification: [
-      "git log --oneline upstream/main..HEAD carries exactly the fork's own commits",
+      "git log --no-merges --oneline upstream/main..HEAD carries exactly the fork's own commits, because the rebase flattens the fork's pull-request merges",
       "git diff --name-only upstream/main..HEAD stays inside allowedPaths",
       "the protocol constant and the contract test assertions match protocolRule",
       `HEAD:${AGENTS_PATH} still contains "## Fork Policy"`,
@@ -311,11 +311,14 @@ function verify(context) {
     );
   }
   const commits = lines(
-    mustGit(["log", "--format=%s", "upstream/main..HEAD"], context.scratch),
+    mustGit(
+      ["log", "--format=%s", "--no-merges", "upstream/main..HEAD"],
+      context.scratch,
+    ),
   );
   if (commits.length !== context.forkCommitCount) {
     throw new Escalate(
-      `expected ${context.forkCommitCount} fork commits on top of upstream, found ${commits.length}: ${commits.join(" | ")}`,
+      `expected ${context.forkCommitCount} fork commits on top of upstream, found ${commits.length} (the rebase flattens the fork's pull-request merges, so only non-merge commits are counted): ${commits.join(" | ")}`,
     );
   }
   const expected = grouped(context.targetVersion);
@@ -478,7 +481,12 @@ function main(context) {
   context.targetVersion =
     upstreamTarget >= context.forkVersion ? upstreamTarget : context.forkVersion + 1;
   context.forkCommitCount = Number(
-    mustGit(["rev-list", "--count", "upstream/main..origin/main"]).trim(),
+    mustGit([
+      "rev-list",
+      "--count",
+      "--no-merges",
+      "upstream/main..origin/main",
+    ]).trim(),
   );
 
   prepareScratch(context);
