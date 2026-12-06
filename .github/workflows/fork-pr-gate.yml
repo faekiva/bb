@@ -30,7 +30,6 @@ on:
 
 env:
   NODE_VERSION: "22.x"
-  PNPM_VERSION: "9.15.0"
 
 permissions:
   contents: read
@@ -51,6 +50,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 1
+
+      # No `PNPM_VERSION` above: upstream bumps package.json's `packageManager`,
+      # and `install-pnpm.sh` rejects a pin that disagrees with it, so the gate
+      # reads the pin from package.json like the release workflow does.
+      - name: Read the pinned pnpm version
+        run: |
+          package_manager="$(node --print 'require("./package.json").packageManager')"
+          echo "PNPM_VERSION=${package_manager#pnpm@}" >> "$GITHUB_ENV"
 
       - name: Check the scope selector
         run: node .github/fork-pr-gate/select-scope.mjs --self-test
