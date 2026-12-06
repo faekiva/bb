@@ -228,5 +228,9 @@
   "requirements-inline": {
     "category": "file-viewers-and-editors",
     "screenshots": []
+  },
+  "thread-inbox": {
+    "category": "thread-management",
+    "screenshots": []
   }
 }
