@@ -569,6 +569,7 @@ describe("builtin plugin reconciliation", () => {
   it.each([
     ["provider-usage", "bb--provider-usage"],
     ["provider-retry", "provider-retry"],
+    ["thread-inbox", "thread-inbox"],
   ])(
     "runs the real %s builtin on a fresh database",
     async (builtinName, pluginId) => {
