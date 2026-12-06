@@ -292,6 +292,11 @@ export const BUILTIN_PLUGINS = [
     pluginId: "requirements-inline",
     defaultEnabled: true,
   },
+  {
+    name: "thread-inbox",
+    pluginId: "thread-inbox",
+    defaultEnabled: true,
+  },
 ].map((plugin): BundledPluginDefinition => ({
   ...plugin,
   autoInstall: true,
