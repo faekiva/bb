@@ -3,6 +3,7 @@ import {
   type ExtractionDeps,
   extractThreadItems,
 } from "../extraction/extract.js";
+import type { PickerSync } from "../pending/sync.js";
 import type { VerificationLauncher } from "./idle.js";
 
 const DEFAULT_CONCURRENCY = 4;
@@ -21,6 +22,7 @@ export interface ThreadSource {
 export interface BackfillDeps {
   source: ThreadSource;
   extraction: ExtractionDeps;
+  pickers?: PickerSync;
   log: { warn(message: string): void; info?(message: string): void };
   verification?: VerificationLauncher;
   concurrency?: number;
@@ -31,6 +33,7 @@ export interface BackfillReport {
   extracted: number;
   created: number;
   closed: number;
+  questions: number;
   skipped: number;
   failed: number;
 }
@@ -46,6 +49,7 @@ export function createBackfill(deps: BackfillDeps): Backfill {
       extracted: 0,
       created: 0,
       closed: 0,
+      questions: 0,
       skipped: 0,
       failed: 0,
     };
@@ -59,6 +63,8 @@ export function createBackfill(deps: BackfillDeps): Backfill {
       async () => {
         for (let thread = queue.shift(); thread !== undefined; thread = queue.shift()) {
           try {
+            const picker = await deps.pickers?.sync(thread.id);
+            report.questions += picker?.created ?? 0;
             const reply = await deps.source.latestReply(thread.id);
             if (reply === null || reply.trim() === "") {
               report.skipped += 1;
@@ -88,7 +94,7 @@ export function createBackfill(deps: BackfillDeps): Backfill {
     await Promise.all(workers);
 
     deps.log.info?.(
-      `backfill extracted ${report.extracted} of ${report.threads} open threads: ${report.created} items added, ${report.closed} closed, ${report.skipped} skipped, ${report.failed} failed`,
+      `backfill extracted ${report.extracted} of ${report.threads} open threads: ${report.created} items added, ${report.closed} closed, ${report.questions} answer pickers recorded, ${report.skipped} skipped, ${report.failed} failed`,
     );
     deps.verification?.start();
     return report;
