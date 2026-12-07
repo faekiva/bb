@@ -31,6 +31,7 @@ function thread(overrides: Partial<IdleThread> = {}): IdleThread {
 function setup(model: ModelClient = createFakeModel([])) {
   const testStore = createTestStore();
   const warnings: string[] = [];
+  const verification = { starts: 0, start() { this.starts += 1; } };
   const extraction: ExtractionDeps = {
     store: testStore.store,
     model,
@@ -46,9 +47,10 @@ function setup(model: ModelClient = createFakeModel([])) {
   const handler = createIdleHandler({
     pluginId: PLUGIN_ID,
     extraction,
+    verification,
     log: extraction.log ?? { warn() {} },
   });
-  return { ...testStore, handler, warnings };
+  return { ...testStore, handler, warnings, verification };
 }
 
 describe("given an idle event the plugin should not read", () => {
@@ -103,6 +105,55 @@ describe("given a visible thread that goes idle", () => {
         (item) => item.text,
       ),
     ).toEqual(["Which database?"]);
+  });
+});
+
+describe("given an extracted item resting on a claim about the world", () => {
+  it("then the idle asks for the claim to be checked", async () => {
+    const bench = setup(
+      createFakeModel([
+        modelJson({
+          items: [
+            {
+              kind: "find",
+              text: "The staging health URL returns 503.",
+              premise: "the staging health URL is broken",
+            },
+          ],
+        }),
+      ]),
+    );
+
+    await bench.handler({ thread: thread(), lastAssistantText: "The URL is down." });
+
+    expect(bench.verification.starts).toBe(1);
+  });
+
+  it("then an idle the plugin must not read asks for no check", async () => {
+    const bench = setup();
+
+    await bench.handler({
+      thread: thread({ originPluginId: PLUGIN_ID }),
+      lastAssistantText: "I checked the URL.",
+    });
+    await bench.handler({
+      thread: thread({ visibility: "hidden" }),
+      lastAssistantText: "reply",
+    });
+
+    expect(bench.verification.starts).toBe(0);
+  });
+
+  it("then an extraction that throws asks for no check", async () => {
+    const bench = setup({
+      async complete() {
+        throw new Error("provider overloaded");
+      },
+    });
+
+    await bench.handler({ thread: thread(), lastAssistantText: "reply" });
+
+    expect(bench.verification.starts).toBe(0);
   });
 });
 

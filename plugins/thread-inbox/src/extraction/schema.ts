@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseJsonObject } from "../json.js";
 import {
   answerRouteSchema,
   type ItemKind,
@@ -62,7 +63,7 @@ export interface ExtractionOutput {
 export function parseExtractionOutput(
   raw: string,
 ): ExtractionOutput | undefined {
-  const json = extractJson(raw);
+  const json = parseJsonObject(raw);
   if (json === undefined) return undefined;
 
   const envelope = envelopeSchema.safeParse(json);
@@ -99,17 +100,4 @@ export function parseExtractionOutput(
   }
 
   return { items, closed, dropped };
-}
-
-function extractJson(raw: string): unknown {
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/iu.exec(raw);
-  const body = (fenced?.[1] ?? raw).trim();
-  const start = body.indexOf("{");
-  const end = body.lastIndexOf("}");
-  if (start === -1 || end <= start) return undefined;
-  try {
-    return JSON.parse(body.slice(start, end + 1));
-  } catch {
-    return undefined;
-  }
 }
