@@ -169,6 +169,27 @@ export function storeContract(
         expect(await store.getItem(item.id)).toEqual(updated);
       });
 
+      it("then a verified check keeps the evidence that settled it across reads", async () => {
+        const item = await store.createItem({
+          threadId: "thr-1",
+          kind: "find",
+          text: "The staging health URL returns 503.",
+          premise: "the staging health URL is broken",
+        });
+        harness.advanceClock();
+
+        const checked = await store.updateItem(item.id, {
+          verification: "verified",
+          verificationEvidence:
+            "Loaded https://example.test/health: 503 as reported.",
+        });
+
+        expect(checked.verificationEvidence).toBe(
+          "Loaded https://example.test/health: 503 as reported.",
+        );
+        expect(await store.getItem(item.id)).toEqual(checked);
+      });
+
       it("then closing says how it ended and why, and the changelog records it", async () => {
         const item = await ask();
         harness.advanceClock();
