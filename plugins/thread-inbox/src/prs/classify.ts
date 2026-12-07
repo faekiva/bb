@@ -92,6 +92,39 @@ export function classifyPullRequest(pr: PrObservation): PrClassification {
 
   if (pr.draft) waiting.push("it is still a draft");
 
+  switch (pr.mergeState) {
+    case "blocked":
+      blocked.push(
+        "the forge is still blocking the merge (a required review or check has not passed)",
+      );
+      break;
+    case "behind":
+      waiting.push(
+        `its base branch ${pr.baseBranch} has moved ahead; the branch needs updating`,
+      );
+      break;
+    case "dirty":
+      if (pr.mergeability !== "conflicting") {
+        blocked.push(`conflicts with ${pr.baseBranch}`);
+      }
+      break;
+    case "unstable":
+      if (pr.checks.pending.length === 0) {
+        waiting.push("the forge says a check has not settled");
+      }
+      break;
+    case "has-hooks":
+      waiting.push("the forge is still running its pre-receive hooks");
+      break;
+    case "unknown":
+      waiting.push("the forge has not reported a usable merge state");
+      break;
+    case "clean":
+    case "draft":
+    case "unreported":
+      break;
+  }
+
   const reasons =
     blocked.length > 0 ? blocked : waiting.length > 0 ? waiting : ready;
   const phase: PrPhase =
