@@ -14,6 +14,12 @@ import {
 } from "./filing/types.js";
 import { focusReportSchema } from "./focus.js";
 import {
+  prActionInputSchema,
+  prActionOutputSchema,
+  prsListOutputSchema,
+  prsListQuerySchema,
+} from "./prs/types.js";
+import {
   inboxThreadQuerySchema,
   inboxThreadSchema,
 } from "./read/inbox-threads.js";
@@ -63,5 +69,13 @@ export const inboxRpcContract = defineRpcContract({
   find_file: {
     input: fileFindInputSchema,
     output: z.object({ filed: filedFindSchema }),
+  },
+  prs_list: {
+    input: prsListQuerySchema,
+    output: prsListOutputSchema,
+  },
+  pr_action: {
+    input: prActionInputSchema,
+    output: prActionOutputSchema,
   },
 });

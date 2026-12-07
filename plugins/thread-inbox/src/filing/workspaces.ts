@@ -3,6 +3,8 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 export interface ThreadWorkspace {
   readonly path: string;
   readonly hostId: string;
+  readonly branchName: string | null;
+  readonly defaultBranch: string | null;
 }
 
 export interface WorkspaceSource {
@@ -18,7 +20,12 @@ const HELD_ENVIRONMENT_LIMIT = 20;
 
 function usable(environment: Environment): ThreadWorkspace | null {
   if (environment.status !== "ready" || environment.path === null) return null;
-  return { path: environment.path, hostId: environment.hostId };
+  return {
+    path: environment.path,
+    hostId: environment.hostId,
+    branchName: environment.branchName,
+    defaultBranch: environment.defaultBranch,
+  };
 }
 
 export function createSdkWorkspaceSource(
