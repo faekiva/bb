@@ -24,6 +24,11 @@ import {
   inboxThreadSchema,
 } from "./read/inbox-threads.js";
 import {
+  sweepStateOutputSchema,
+  threadPressInputSchema,
+  threadPressOutputSchema,
+} from "./sweep/types.js";
+import {
   changelogEventSchema,
   changelogQuerySchema,
   itemQuerySchema,
@@ -77,5 +82,13 @@ export const inboxRpcContract = defineRpcContract({
   pr_action: {
     input: prActionInputSchema,
     output: prActionOutputSchema,
+  },
+  sweep_state: {
+    input: z.object({}).strict(),
+    output: sweepStateOutputSchema,
+  },
+  thread_press: {
+    input: threadPressInputSchema,
+    output: threadPressOutputSchema,
   },
 });

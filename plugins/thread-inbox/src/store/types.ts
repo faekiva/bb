@@ -146,6 +146,7 @@ export const CHANGELOG_KINDS = [
   "thread-unarchived",
   "thread-shelved",
   "thread-unshelved",
+  "thread-nudged",
   "find-filed",
   "pr-merged",
 ] as const;
