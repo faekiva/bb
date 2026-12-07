@@ -13,14 +13,14 @@ next.
 |---|---|
 | `server.ts` | The bb backend factory. Wires the store, settings, focus registry, model client, events, rpc, and the one-shot backfill; keep it wiring only. |
 | `app.tsx` | The frontend entry. It registers the focus-reporting app-wide overlay (the backend has no focus event) and the Inbox nav panel with its sidebar and badge. |
-| `src/rpc.ts` | The wire contract (`items_list`, `threads_list`, `changelog_list`, `focus_report`, `answer_send`, `answer_undo`, `answers_pending`) and `toJson`, which drops unset optional fields because JSON has no `undefined`. |
+| `src/rpc.ts` | The wire contract (`items_list`, `threads_list`, `changelog_list`, `focus_report`, `answer_send`, `answer_undo`, `answers_pending`, `find_destinations`, `find_file`) and `toJson`, which drops unset optional fields because JSON has no `undefined`. |
 | `src/channels.ts` | The one realtime channel name (`thread-inbox`), shared by the backend publish and the frontend subscription. |
 | `src/read/inbox-threads.ts` | The read side of the pane: every open thread's id, display title and parent, plus which threads are shelved. |
 | `src/focus.ts` | The per-window focus registry and its report schema: one in-memory entry per window, `null` when a window leaves. |
 | `src/answers/types.ts` | The press, pending and undo schemas plus `AnswerError`; `ANSWER_UNDO_WINDOW_MS` is the three-second window. |
 | `src/answers/queue.ts` | The answer queue: one timer per item, Undo cancels it, a re-press replaces it, and the delivery appends `answer-sent` / `child-started`. Timers, clock and delivery are injected. |
 | `src/answers/delivery.ts` | The bb SDK boundary: a thread answer is `threads.send` with `mode: "steer-if-active"`, a child answer is `threads.fork` from the source thread. |
-| `src/settings.ts` | The two extraction models as plugin settings (focused: `neuralwatt/nw-flash`, otherwise `neuralwatt/nw-flash-flex`), read fresh at call time. |
+| `src/settings.ts` | The two extraction models, the workflow-substrate checkout and the filing actor as plugin settings (focused: `neuralwatt/nw-flash`, otherwise `neuralwatt/nw-flash-flex`), read fresh at call time. |
 | `src/model/client.ts` | The real `ModelClient`: one hidden worker thread per extraction, archived and stopped in `finally`. |
 | `src/extraction/extract.ts` | One idle: reply plus open items in, new items and closures out, unmentioned items carried over. |
 | `src/extraction/prompt.ts` | The single prompt, where the six kinds, the closing rules and the blocking rule are stated once. |
@@ -33,6 +33,20 @@ next.
 | `src/verification/verdict.ts` | The lenient parse of a verifier's answer; anything without a `verified` / `refuted` / `inconclusive` verdict and evidence is not a verdict. |
 | `src/verification/threads.ts` | The bb SDK boundary: `threads.get` for the project, one hidden `threads.spawn`, wait, output, then archive and stop in `finally`. |
 | `src/verification/verify.ts` | The claim lifecycle: spinner (`verifying`), then a verified check with its evidence, or a dismissal with the check in the changelog; exactly one verifier per claim and bounded retries. |
+| `host.ts` | The plugin's host entry: the machine-local half of filing a Find. Wiring only — `filingHostEntry(liveFilingHostDeps)` in `src/filing/host/`. |
+| `src/filing/types.ts` | The destination shapes (`plan`, `no-plan`, `forge`, `unavailable`), what a filed Find returns, and the two rpc schemas. |
+| `src/filing/resolve.ts` | The one decision: which plan node a Find names, `no plan`, or a forge issue, and why. Pure — no host, no store, no writes. |
+| `src/filing/text.ts` | The task title, the issue body, and the one sentence that says where a filed Find landed. |
+| `src/filing/world.ts` | What the machine reports about a thread's workspace (repo remote, plans, store reachability), cached per thread for 30 seconds. |
+| `src/filing/workspaces.ts` | The thread → workspace boundary: the thread's own environment, else the environments it holds. |
+| `src/filing/host-contract.ts` | The host rpc contract: `inspect`, `createPlanTask`, `createStoreTask`, `createIssue`. |
+| `src/filing/host-client.ts` | The server's client over that contract, with the filing timeouts. |
+| `src/filing/filer.ts` | The press: refuse a non-open Find, call exactly the destination the button named, then record where it landed. |
+| `src/filing/host/entry.ts` | The machine-local handlers: `git`/`ws`/`gh`/Forgejo commands, the reachability probe, the plans read. Every effect injected. |
+| `src/filing/host/plan-files.ts` | Finding the checkout (`.agents/plans` + `apps/workflow-substrate`) and the plans/nodes it holds. |
+| `src/filing/host/remote.ts` | A remote URL → forge (`github.com` or a self-hosted Forgejo) and `owner/repo`, with the host and path validated to exactly those two safe segments. |
+| `src/filing/host/live.ts` | The real effects: `node:fs`, the SDK's output-only child process runner, `fetch`. |
+
 | `src/json.ts` | The shared "find the JSON object in a model's answer" helper both the extraction and verdict parsers use. |
 | `src/threads.ts` | The `ThreadSource` over `bb.sdk.threads` (paged open threads, latest reply). |
 | `src/store/types.ts` | The one item + changelog shape, the `InboxStore` interface, and its zod schemas (also the rpc schemas). |
@@ -43,18 +57,24 @@ next.
 | `src/surfaces/thread-view.tsx` | One thread's view: its own items and every descendant's, nested by child. |
 | `src/surfaces/inbox-sidebar.tsx` | The panel's sidebar: the thread tree of everything with open items, nested by child. |
 | `src/ui/inbox-data.ts` | The pure grouping: by kind, by child (any depth), the shelved partition, subtree counts, the thread's one-line Status, and verification state labels. |
-| `src/ui/use-inbox.ts` | The four reads behind one snapshot (items, threads, events, pending answers), the realtime refetch, and the navigation badge. |
+| `src/ui/use-inbox.ts` | The five reads behind one snapshot (items, threads, events, pending answers, Find destinations), the realtime refetch, and the navigation badge. |
 | `src/ui/answers.ts` | The pure answering helpers: the two route labels, flipping a route, resolving per-answer route overrides, and the explanation a row can open. |
 | `src/ui/use-answers.ts` | Press and Undo over the rpc contract, plus the pending lookup a row reads. |
+| `src/ui/filing.ts` | The pure button copy: the `File it` label, the destination it names, and why it is disabled when it has none. |
+| `src/ui/use-filing.ts` | The destination lookup and the press over the rpc contract. |
+| `src/ui/item-filing.tsx` | The `File it` button on every Find: its destination before the press, the reason it cannot file, and the notice afterwards — filed, or the command's own refusal. |
 | `src/ui/item-answers.tsx` | The composer on every row: the suggested answers (when extraction gave any) with their route labels and flips, the free-text reply, Explain, the pending line with Undo, and the result notice. |
 | `src/ui/*` (rest) | Presentation only: `item-row`, `thread-groups`, `changelog-list`, `kinds` labels and icons, `events` labels and relative times, `route` subPath parsing, `types` derived from the rpc contract. |
 | `test/store-contract.ts` | The shared contract suite; every backend runs it unchanged. |
 | `test/server.test.ts` | The whole plugin through the bb plugin test harness: idles, focus, archive, install backfill, the thread read, the realtime refresh, and the answer boundary (press, three-second window, Undo, fork, closed item) against the fake host's `threads.send` / `threads.fork`. |
 | `test/answers.test.ts` | The answer queue on its own, with a manual clock: the window, Undo, replacement, a closed item, and Dispose. |
-| `test/app.test.tsx` | The frontend harness: the focus-reporting overlay (connection loss, unmount), the pane's six kind groups across threads, Shelved placement, the Changelog feed, a thread's subtree view, sidebar navigation, and the answer row (recommended first, route labels and flips, free text, Explain, Undo). |
+| `test/app.test.tsx` | The frontend harness: the focus-reporting overlay (connection loss, unmount), the pane's six kind groups across threads, Shelved placement, the Changelog feed, a thread's subtree view, sidebar navigation, the answer row (recommended first, route labels and flips, free text, Explain, Undo), and a Find's `File it` button (the destination before the press, the exact press, the forge reason, a disabled Find with no destination, and a visible refusal). |
 | `test/inbox-data.test.ts` | The pure grouping: cross-thread kinds, subtree nesting, shelved partition, subtree counts, status line, verification labels. |
 | `test/inbox-fixtures.ts` | Item, thread and event fixtures shared by the frontend tests, kept schema-valid for the harness's rpc validation. |
 | `test/verification.test.ts` | The claim lifecycle with a fake verifier: spinner before settlement, verified evidence, dismissal with the check, malformed and failed verdicts, dedupe across repeated passes and concurrent passes, rewritten claims, restart recovery. |
+| `test/filing-resolve.test.ts` | The destination decision with no host and no store: plan-node matching, `no plan`, forge-only-when-unreachable, unknown and missing cases, the labels, titles and issue bodies, and the plan/checkout reads. |
+| `test/filing-host.test.ts` | The host entry through the real contract harness with injected effects: the exact `ws new … --no-start` argv, the store's `decide --kind created`, `gh issue create`, the Forgejo issue POST with the token from `~/.git-credentials`, and every refusal. |
+| `test/filing-server.test.ts` | The whole filing path through the fake host: destinations before any press, no write until the press, the plan/no-plan/forge branches, the `find-filed` and `item-closed` records, a refusal that records nothing, and the closed/not-a-find refusals. |
 | `test/verdict.test.ts` | The verdict parse (fenced, case, bounds, unusable answers) and the brief's quoting and clamping. |
 
 ## Surfaces
@@ -135,6 +155,62 @@ item with a premise is never taken on trust: while it is unchecked the pane says
   model is the unfocused extraction model, and every worker is archived and
   stopped in `finally`.
 
+## Filing a Find
+
+A Find is something a thread noticed but nobody asked it to fix, so the pane
+never files one on its own: it shows a `File it` button that names where the
+find will land, and nothing else happens until the user presses it.
+
+- **The destination is decided before the press and shown on the button.** The
+  button reads `File it → thread-triage/TT1`, `File it → no plan`, or
+  `File it → Forgejo issue on mira.hereaftersoftware.com/faekiva/monorepo`
+  (with the reason underneath when the store is unreachable). `find_destinations`
+  decides it; `find_file` files it. The press carries the destination the user
+  saw, and the backend files *that* — it never resolves again and never
+  substitutes another place.
+- **A plan node only when it is obvious.** The find's text, detail and premise
+  are matched against the plans in the checkout: exactly one plan slug and
+  exactly one of that plan's node ids, each as a whole word. Anything else —
+  none, several, a plan without a node — is `no plan`, which is a real
+  destination (`ws new`'s store task without a node file), not a refusal.
+- **A store task, minted through the substrate.** `plan` runs
+  `ws new <plan> <node> <title> --no-start` in the checkout root (the branch
+  is the user's to start); `no-plan` runs the store's own
+  `substrate-dsn --role workstation -- decide --kind created --title … --actor …`
+  and takes the id the store mints. Both run on the machine holding the
+  checkout, through the plugin's host entry.
+- **A forge issue exactly when the store is unreachable.** The host probes the
+  store (`substrate-dsn --check`, or `WORKFLOW_SUBSTRATE_DISABLED` on a work
+  machine) and the button names an issue on the thread's repo only when the
+  probe says unreachable. Nothing else becomes one: a probe that answers
+  something else, **no workflow-substrate checkout at all** (that is "cannot
+  tell", so the button is disabled and names the setting), a reachable store
+  with no plans checkout, or a repo whose origin remote does not name exactly
+  `owner/repo` on a plain forge host. Any other failure — a refused `ws new`,
+  `gh`, Forgejo or store call — rejects the press, leaves the Find open,
+  writes no changelog entry, and shows the command's own message.
+- **A remote is a target only when it is exactly a repository.** The forge host
+  and `owner/repo` are validated before they are interpolated into a Forgejo
+  API path or a `gh --repo`, so a remote like
+  `https://evil.test/api/v1/repos/x/../../../users/deleter` is refused rather
+  than rewritten into a request to somewhere else. The host entry validates
+  again at the press: a destination that somehow carried a path-bearing remote
+  never reaches the network or `gh`.
+- **What happened is recorded.** A filed Find closes as `handled` with the
+  destination as its evidence and appends a `find-filed` event, both reading
+  `Filed in thread-triage/TT1 as task raikou`, `Filed as task mew, in no plan`
+  or `Filed as a Forgejo issue: <url>`. Identical wording in the row's notice,
+  the item's closure and the Changelog.
+- **Two settings, no hard-coded paths.** *Workflow-substrate checkout* is empty
+  by default, which means "look in the thread's own workspace" (walking up to
+  the directory holding `.agents/plans` and `apps/workflow-substrate`); set it
+  to the checkout holding them when finds come from other repos, as they do
+  from this fork. *Name filed tasks are minted under* is the store actor and
+  the `SUBSTRATE_ACTOR` handed to `ws new` (default `kiva`).
+- **Inspection is cached, filing is not.** One thread's workspace is inspected
+  once per 30 seconds (concurrent asks share one call), because the reachability
+  probe runs the substrate's own CLI; a press always runs the command.
+
 ## Rules this package holds itself to
 
 - **One store interface.** Everything outside `src/store/plugin-storage.ts`
@@ -174,6 +250,10 @@ item with a premise is never taken on trust: while it is unchecked the pane says
 - **Pending answers live in memory.** A bb restart inside the three-second
   window drops that press instead of sending it late; a durable queue would
   have to replay an answer whose thread state has moved on.
+- **A press files where the button said.** `find_file` carries the shown
+  destination; the backend validates it and runs it, so a store that went
+  unreachable between the look and the press fails visibly instead of moving
+  the find somewhere else.
 - **Outside resources are injected.** The model client, thread source, bb SDK,
   git, forges and the workflow-substrate store come in as parameters, so tests
   run against fakes — that is what lets the whole suite run on the in-memory

@@ -8,6 +8,7 @@ import { INBOX_CHANNEL } from "../channels.js";
 import { inboxRpcContract } from "../rpc.js";
 import { inboxItems } from "./inbox-data.js";
 import type {
+  FindDestinationEntry,
   InboxEvent,
   InboxItem,
   InboxThread,
@@ -19,6 +20,7 @@ const NO_ITEMS: readonly InboxItem[] = [];
 const NO_THREADS: readonly InboxThread[] = [];
 const NO_EVENTS: readonly InboxEvent[] = [];
 const NO_PENDING: readonly PendingAnswer[] = [];
+const NO_DESTINATIONS: readonly FindDestinationEntry[] = [];
 
 export interface InboxSnapshot {
   status: "loading" | "error" | "ready";
@@ -26,6 +28,7 @@ export interface InboxSnapshot {
   threads: readonly InboxThread[];
   events: readonly InboxEvent[];
   pending: readonly PendingAnswer[];
+  destinations: readonly FindDestinationEntry[];
   error: string | null;
   refetch: () => void;
 }
@@ -55,17 +58,30 @@ export function useInboxSnapshot(): InboxSnapshot {
     method: "answers_pending",
     input: {},
   });
+  const destinationsQuery = useRpcQuery({
+    contract: inboxRpcContract,
+    method: "find_destinations",
+    input: {},
+  });
 
   const { refetch: refetchItems } = itemsQuery;
   const { refetch: refetchThreads } = threadsQuery;
   const { refetch: refetchEvents } = eventsQuery;
   const { refetch: refetchPending } = pendingQuery;
+  const { refetch: refetchDestinations } = destinationsQuery;
   const refetch = useCallback(() => {
     void refetchItems();
     void refetchThreads();
     void refetchEvents();
     void refetchPending();
-  }, [refetchEvents, refetchItems, refetchPending, refetchThreads]);
+    void refetchDestinations();
+  }, [
+    refetchDestinations,
+    refetchEvents,
+    refetchItems,
+    refetchPending,
+    refetchThreads,
+  ]);
 
   useRealtime(INBOX_CHANNEL, () => {
     refetch();
@@ -90,6 +106,7 @@ export function useInboxSnapshot(): InboxSnapshot {
     threads: threadsQuery.data?.threads ?? NO_THREADS,
     events: eventsQuery.data?.events ?? NO_EVENTS,
     pending: pendingQuery.data?.answers ?? NO_PENDING,
+    destinations: destinationsQuery.data?.destinations ?? NO_DESTINATIONS,
     error: error === null ? null : messageOf(error),
     refetch,
   };
