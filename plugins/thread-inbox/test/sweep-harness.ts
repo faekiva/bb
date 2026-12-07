@@ -74,6 +74,7 @@ export interface Fixture {
   archived: string[];
   unarchived: string[];
   forks: () => number;
+  pushes: { pluginId: string; input: Record<string, unknown> }[];
   hostMethods: () => string[];
   runSweep: () => Promise<void>;
   sweepState: () => Promise<SweepState>;
@@ -99,6 +100,7 @@ export async function load(
   const workerIds = new Set<string>();
   const replies = new Map<string, string>();
   const prompts: string[] = [];
+  const pushes: { pluginId: string; input: Record<string, unknown> }[] = [];
   let forks = 0;
   let workers = 0;
 
@@ -243,6 +245,19 @@ export async function load(
         },
         list: async () => [],
       },
+      plugins: {
+        callRpc: async (args: {
+          pluginId: string;
+          method: string;
+          input?: unknown;
+        }) => {
+          pushes.push({
+            pluginId: args.pluginId,
+            input: (args.input ?? {}) as Record<string, unknown>,
+          });
+          return { ok: true as const, channels: ["web" as const] };
+        },
+      },
     },
     experimental_callHostRpc: async ({ method, input }) => {
       if (method === "workspaceState") {
@@ -285,6 +300,7 @@ export async function load(
     archived: archivedIds,
     unarchived: unarchivedIds,
     forks: () => forks,
+    pushes,
     hostMethods: () =>
       host.harness.experimental_hostRpcCalls.map((call) => call.method),
     runSweep: () => host.harness.behavior.runSchedule("daily-sweep"),
@@ -346,4 +362,16 @@ export async function statusItem(
 
 export async function disposeHosts(): Promise<void> {
   for (const host of HOSTS.splice(0)) await host.harness.lifecycle.dispose();
+}
+
+export async function until<T>(
+  probe: () => Promise<T | undefined>,
+  attempts = 200,
+): Promise<T | undefined> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const found = await probe();
+    if (found !== undefined) return found;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+  return undefined;
 }

@@ -145,6 +145,12 @@ An offer ("want me to also tidy the docs?") closes only when the material
 shows the offered work was actually done, or that someone explicitly dropped
 it. Walking away is not a no: an offer nothing happened to stays open.
 
+## Pull requests are never yours
+
+A pull request item is decided by the pull request's own state, which this
+material does not carry, so never return one: it is not in the list of items
+you are given.
+
 ## What you return
 
 One JSON object, no prose and no code fence:
