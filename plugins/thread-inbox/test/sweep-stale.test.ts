@@ -46,6 +46,53 @@ function recordingStore() {
 
 const day = 24 * 60 * 60 * 1000;
 
+const LANDED = [
+  {
+    sha: "abc1234deadbeef0001",
+    at: SWEEP_START,
+    subject: "docs: rewrite the runbook",
+    body: "",
+    paths: ["docs/runbook.md"],
+  },
+  {
+    sha: "def5678deadbeef0002",
+    at: SWEEP_START,
+    subject: "chore: unrelated",
+    body: "",
+    paths: ["docs/index.md"],
+  },
+];
+
+const LATER_THREADS = [
+  { threadId: "thr-docs", title: "Runbook rewrite", at: SWEEP_START },
+];
+
+const EVENTS = [
+  {
+    id: "event-7",
+    seq: 7,
+    at: SWEEP_START,
+    kind: "item-closed" as const,
+    threadId: "thr-other",
+    itemId: "item-other",
+    reason: "the runbook rewrite landed",
+  },
+];
+
+const INSPECTED_PATHS = [
+  { path: "docs/runbook.md", exists: true },
+  { path: "docs/gone.md", exists: false },
+];
+
+function materialFacts() {
+  return createFakeFacts({
+    landed: LANDED,
+    laterThreads: LATER_THREADS,
+    events: EVENTS,
+    paths: INSPECTED_PATHS,
+  });
+}
+
 function oldItem(input: { id: string; kind: Item["kind"]; text: string }) {
   return sweepItem({
     ...input,
@@ -66,7 +113,7 @@ describe("given an item that has been open more than a day", () => {
     const outcome = await closeStaleThreadItems(
       {
         store,
-        facts: createFakeFacts(),
+        facts: materialFacts(),
         judge: { verdicts: async () => [verdict] },
         now: () => NOW,
       },
@@ -97,7 +144,7 @@ describe("given an item that has been open more than a day", () => {
     const outcome = await closeStaleThreadItems(
       {
         store,
-        facts: createFakeFacts(),
+        facts: materialFacts(),
         judge: {
           verdicts: async () => {
             judged += 1;
@@ -130,7 +177,7 @@ describe("given an item that has been open more than a day", () => {
     const outcome = await closeStaleThreadItems(
       {
         store,
-        facts: createFakeFacts(),
+        facts: materialFacts(),
         judge: {
           verdicts: async () => [
             {
@@ -162,7 +209,7 @@ describe("given an item that has been open more than a day", () => {
     const outcome = await closeStaleThreadItems(
       {
         store,
-        facts: createFakeFacts(),
+        facts: materialFacts(),
         judge: {
           verdicts: async () => [
             {
@@ -211,7 +258,7 @@ describe("given an item that has been open more than a day", () => {
     const outcome = await closeStaleThreadItems(
       {
         store,
-        facts: createFakeFacts(),
+        facts: materialFacts(),
         judge: {
           verdicts: async () => {
             throw new Error("nothing should be judged");
@@ -354,7 +401,7 @@ describe("given a thread whose pull request item is old", () => {
     const outcome = await closeStaleThreadItems(
       {
         store,
-        facts: createFakeFacts(),
+        facts: materialFacts(),
         judge: {
           verdicts: async () => [
             {
@@ -397,5 +444,103 @@ describe("given a thread whose pull request item is old", () => {
       now: NOW,
     });
     expect(prompt).toContain("Pull requests are never yours");
+  });
+});
+
+describe("given a closure that cites material it was not given", () => {
+  const ask = oldItem({
+    id: "item-ask",
+    kind: "ask",
+    text: "Should the runbook be rewritten?",
+  });
+
+  async function judgeWith(source: string) {
+    const { store, closed } = recordingStore();
+    const warnings: string[] = [];
+    const outcome = await closeStaleThreadItems(
+      {
+        store,
+        facts: materialFacts(),
+        judge: {
+          verdicts: async () => [
+            {
+              itemId: "item-ask",
+              how: "moot",
+              evidence: "That no longer matters.",
+              source,
+            },
+          ],
+        },
+        now: () => NOW,
+        log: { warn: (message) => warnings.push(message) },
+      },
+      {
+        thread: THREAD,
+        items: [ask],
+        descendants: [],
+        descendantItems: new Map(),
+      },
+    );
+    return { outcome, closed, warnings };
+  }
+
+  it("then a fabricated commit closes nothing and is logged", async () => {
+    const { outcome, closed, warnings } = await judgeWith("commit deadbeef");
+
+    expect(outcome).toMatchObject({ considered: 1, closed: 0, kept: 1 });
+    expect(closed).toEqual([]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("commit deadbeef");
+    expect(warnings[0]).toContain("not evidence gathered for it");
+  });
+
+  it("then an unknown thread, event or path closes nothing either", async () => {
+    for (const source of [
+      "thread thr-somewhere-else",
+      "event 999",
+      "checkout docs/never-inspected.md",
+      "checkout src/unrelated.ts",
+    ]) {
+      const { outcome, closed } = await judgeWith(source);
+      expect(outcome.closed, source).toBe(0);
+      expect(closed, source).toEqual([]);
+    }
+  });
+
+  it("then a source in no recognised form closes nothing", async () => {
+    for (const source of [
+      "I am fairly sure it is done",
+      "pr 21",
+      "commit",
+      "commit not-a-sha",
+    ]) {
+      const { outcome, closed } = await judgeWith(source);
+      expect(outcome.closed, source).toBe(0);
+      expect(closed, source).toEqual([]);
+    }
+  });
+
+  it("then each supported kind of citation closes it when the material holds it", async () => {
+    const sources = [
+      "commit abc1234deadbeef0001",
+      "commit abc1234",
+      "thread thr-docs",
+      "event 7",
+      "checkout docs/runbook.md",
+      "checkout docs/gone.md",
+    ];
+    for (const source of sources) {
+      const { outcome, closed } = await judgeWith(source);
+      expect(outcome.closed, source).toBe(1);
+      expect(closed[0], source).toMatchObject({ id: "item-ask", how: "moot" });
+      expect(closed[0]?.evidence, source).toContain(source);
+    }
+  });
+
+  it("then a commit cited from another thread's history still has to be in the material", async () => {
+    const { outcome, closed } = await judgeWith("commit 0000000abcdef");
+
+    expect(outcome.closed).toBe(0);
+    expect(closed).toEqual([]);
   });
 });

@@ -3,9 +3,11 @@ import type { ModelClient } from "../model/client.js";
 import type { ExtractionModels } from "../settings.js";
 import type { InboxStore, Item } from "../store/types.js";
 import { STALE_AFTER_MS } from "./assess.js";
+import { citationSupported } from "./citation.js";
 import type { SweepFactsSource, ThreadFacts } from "./facts.js";
 import {
   buildStalePrompt,
+  parseCitation,
   parseStaleVerdicts,
   type StaleVerdict,
 } from "./prompts.js";
@@ -123,6 +125,13 @@ export async function closeStaleThreadItems(
     if (item.kind === "pr") {
       deps.log?.warn(
         `thread-inbox kept the pull request ${item.id} on ${item.threadId}: its own state decides when it closes`,
+      );
+      continue;
+    }
+    const citation = parseCitation(verdict.source);
+    if (citation === undefined || !citationSupported(facts, citation)) {
+      deps.log?.warn(
+        `thread-inbox kept the stale item ${item.id} on ${item.threadId}: "${verdict.source}" is not evidence gathered for it`,
       );
       continue;
     }
