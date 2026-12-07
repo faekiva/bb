@@ -1,80 +1,26 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PROTOCOL_PATH = "packages/host-daemon-contract/src/protocol.ts";
 const CONTRACT_TEST_PATH = "packages/host-daemon-contract/test/contract.test.ts";
+const FINGERPRINT_PATH = "packages/host-daemon-contract/protocol-fingerprint.json";
+const WIRE_FINGERPRINT_PATH = "packages/host-daemon-contract/test/wire-fingerprint.ts";
+const GENERATED_PATHS = [
+  PROTOCOL_PATH,
+  CONTRACT_TEST_PATH,
+  FINGERPRINT_PATH,
+  WIRE_FINGERPRINT_PATH,
+];
 const AGENTS_PATH = "AGENTS.md";
 const SELF_PATH = "scripts/sync-fork-upstream.mjs";
-const RUNNER_PATH = "scripts/run-sync-fork-upstream.mjs";
-const RELEASE_WORKFLOW_PATH = ".github/workflows/fork-bb-app-release.yml";
-const PR_GATE_WORKFLOW_PATH = ".github/workflows/fork-pr-gate.yml";
-const PR_GATE_SCOPE_PATH = ".github/fork-pr-gate/select-scope.mjs";
-const KNOWN_CONFLICTS = [AGENTS_PATH, PROTOCOL_PATH, CONTRACT_TEST_PATH];
-const FORK_EDIT_PATHS = [
-  "apps/server/src/services/plugins/builtin-registry.ts",
-  "apps/server/test/services/plugins/builtin-plugins.test.ts",
-  "apps/server/test/services/plugins/builtin-registry.test.ts",
-  "apps/web/src/marketplace/bundled-marketplace.ts",
-  "docs/configuration.md",
-  "packages/bundled-plugins/package.json",
-  "plugins/bb-official.json",
-  "plugins/provider-pi/src/bridge/bridge.interruption-recovery.test.ts",
-  "plugins/provider-pi/src/bridge/fake-pi-rpc.mjs",
-  "plugins/provider-pi/src/bridge/rpc-session.settlement.test.ts",
-  "plugins/provider-pi/src/bridge/rpc-session.ts",
-  "plugins/provider-pi/src/bridge/run-settlement.test.ts",
-  "plugins/provider-pi/src/bridge/run-settlement.ts",
-  "plugins/provider-pi/src/delta-translation.test.ts",
-  "plugins/provider-pi/src/delta-translation.ts",
-  "plugins/requirements-inline/PLUGIN_OVERVIEW.md",
-  "plugins/requirements-inline/app.test.tsx",
-  "plugins/requirements-inline/app.tsx",
-  "plugins/requirements-inline/contract.ts",
-  "plugins/requirements-inline/document.test.ts",
-  "plugins/requirements-inline/document.ts",
-  "plugins/requirements-inline/entries-editor.tsx",
-  "plugins/requirements-inline/fixtures/durable-sessions.md",
-  "plugins/requirements-inline/fixtures/patreon-watch-tracking.md",
-  "plugins/requirements-inline/fixtures/prek-on-main.md",
-  "plugins/requirements-inline/package.json",
-  "plugins/requirements-inline/server.test.ts",
-  "plugins/requirements-inline/server.ts",
-  "plugins/requirements-inline/skills/requirements-inline/SKILL.md",
-  "plugins/requirements-inline/tsconfig.json",
-  "plugins/requirements-inline/vitest.config.ts",
-  "plugins/thread-list/PLUGIN_OVERVIEW.md",
-  "plugins/thread-list/app.test.tsx",
-  "plugins/thread-list/app/dnd/useSectionThreadDnd.ts",
-  "plugins/thread-list/app/list/ProjectList.sectionCreate.test.tsx",
-  "plugins/thread-list/app/list/ProjectList.tsx",
-  "plugins/thread-list/app/list/ProjectRow.tsx",
-  "plugins/thread-list/app/list/SidebarViewItems.tsx",
-  "plugins/thread-list/app/list/ThreadCreationPlacement.tsx",
-  "plugins/thread-list/app/list/useDayGrouping.ts",
-  "plugins/thread-list/app/model/day-grouping.test.ts",
-  "plugins/thread-list/app/model/day-grouping.ts",
-  "plugins/thread-list/app/preferences/atoms.ts",
-  "plugins/thread-list/shared/preferences.ts",
-  "plugins/thread-list/skills/thread-list/SKILL.md",
-  "pnpm-lock.yaml",
-  "scripts/forkable-plugins.json",
-];
-const FORK_ONLY_PREFIXES = ["plugins/thread-inbox/"];
-const ALLOWED_FILES = new Set([
-  ...KNOWN_CONFLICTS,
-  ...FORK_EDIT_PATHS,
-  SELF_PATH,
-  RUNNER_PATH,
-  RELEASE_WORKFLOW_PATH,
-  PR_GATE_WORKFLOW_PATH,
-  PR_GATE_SCOPE_PATH,
-]);
+const GENERATED_TRAILER = "Fork-Sync-Generated: protocol";
+const FORK_WORKFLOW_PATTERN = /^\.github\/workflows\/fork-[^/]+\.ya?ml$/u;
 const PROTOCOL_OFFSET = 10_000;
-const CONFLICT_ROUND_LIMIT = 20;
+const CONFLICT_ROUND_LIMIT = 40;
 const REBASE_OPTIONS = ["-c", "rerere.enabled=false"];
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -105,11 +51,11 @@ class Escalate extends Error {
   }
 }
 
-function git(args, cwd = repo) {
+function git(args, cwd = repo, env = {}) {
   const result = spawnSync("git", args, {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, GIT_EDITOR: "true", GIT_TERMINAL_PROMPT: "0" },
+    env: { ...process.env, GIT_EDITOR: "true", GIT_TERMINAL_PROMPT: "0", ...env },
   });
   return {
     ok: result.status === 0,
@@ -148,110 +94,152 @@ function readProtocolVersion(source, label) {
 }
 
 function replaceOnce(source, pattern, replacement, label) {
-  const found = source.match(new RegExp(pattern.source, appendGlobal(pattern)));
+  const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
+  const found = source.match(new RegExp(pattern.source, flags));
   if (found === null || found.length !== 1) {
     throw new Escalate(
-      `expected exactly one ${label}, found ${found === null ? 0 : found.length}`,
+      `generating the fork's protocol files: expected exactly one ${label} in upstream's file, found ${found === null ? 0 : found.length}`,
     );
   }
   return source.replace(pattern, replacement);
 }
 
-function appendGlobal(pattern) {
-  return pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
+function generateProtocol(source, upstreamVersion, target) {
+  return replaceOnce(
+    source,
+    new RegExp(`export const HOST_DAEMON_PROTOCOL_VERSION = ${upstreamVersion} as const;`, "u"),
+    `export const HOST_DAEMON_PROTOCOL_VERSION = ${grouped(target)} as const;`,
+    `HOST_DAEMON_PROTOCOL_VERSION = ${upstreamVersion} declaration in ${PROTOCOL_PATH}`,
+  );
+}
+
+function generateContractTest(source, upstreamVersion, target) {
+  const pattern = new RegExp(
+    `^(\\s*)expect\\(contract\\.isCompatibleHostDaemonProtocolVersion\\(${upstreamVersion}\\)\\)\\.toBe\\(true\\);$`,
+    "mu",
+  );
+  if (!pattern.test(source)) return source;
+  return replaceOnce(
+    source,
+    pattern,
+    `$1expect(contract.isCompatibleHostDaemonProtocolVersion(${upstreamVersion})).toBe(false);\n$1expect(contract.isCompatibleHostDaemonProtocolVersion(${grouped(target)})).toBe(true);`,
+    `compatibility assertion for ${upstreamVersion} in ${CONTRACT_TEST_PATH}`,
+  );
+}
+
+function generateFingerprint(source, upstreamVersion, target) {
+  const record = JSON.parse(source);
+  if (record.protocolVersion !== upstreamVersion) {
+    throw new Escalate(
+      `${FINGERPRINT_PATH} records protocol ${record.protocolVersion}, but upstream's protocol.ts says ${upstreamVersion}`,
+    );
+  }
+  return `${JSON.stringify({ ...record, protocolVersion: target }, null, 2)}\n`;
+}
+
+function generateWireFingerprint(source) {
+  const withCall = replaceOnce(
+    source,
+    /\.update\(JSON\.stringify\(wireSurface\(\)\)\)/u,
+    ".update(JSON.stringify(upstreamWireSurface()))",
+    `.update(JSON.stringify(wireSurface())) call in ${WIRE_FINGERPRINT_PATH}`,
+  );
+  return `${withCall.trimEnd()}
+
+const FORK_PROTOCOL_OFFSET = ${grouped(PROTOCOL_OFFSET)};
+
+function upstreamWireSurface(): Record<string, unknown> {
+  const surface = wireSurface();
+  for (const [key, value] of Object.entries(surface)) {
+    if (value === contract.HOST_DAEMON_PROTOCOL_VERSION) {
+      surface[key] = value - FORK_PROTOCOL_OFFSET;
+    }
+  }
+  return surface;
+}
+`;
+}
+
+function generatedFiles(ref, cwd) {
+  const read = (path) => mustGit(["show", `${ref}:${path}`], cwd);
+  const upstreamVersion = readProtocolVersion(read(PROTOCOL_PATH), `${ref}:${PROTOCOL_PATH}`);
+  const target = PROTOCOL_OFFSET + upstreamVersion;
+  return {
+    upstreamVersion,
+    target,
+    files: new Map([
+      [PROTOCOL_PATH, generateProtocol(read(PROTOCOL_PATH), upstreamVersion, target)],
+      [CONTRACT_TEST_PATH, generateContractTest(read(CONTRACT_TEST_PATH), upstreamVersion, target)],
+      [FINGERPRINT_PATH, generateFingerprint(read(FINGERPRINT_PATH), upstreamVersion, target)],
+      [WIRE_FINGERPRINT_PATH, generateWireFingerprint(read(WIRE_FINGERPRINT_PATH))],
+    ]),
+  };
+}
+
+function writeGenerated(cwd, generated) {
+  for (const [path, content] of generated.files) {
+    writeFileSync(join(cwd, path), content, "utf8");
+  }
+}
+
+function commitGenerated(cwd, generated, upstreamTip) {
+  writeGenerated(cwd, generated);
+  mustGit(["add", "--", ...GENERATED_PATHS], cwd);
+  if (git(["diff", "--cached", "--quiet"], cwd).ok) return false;
+  const message = [
+    `Pin the fork's host-daemon protocol to ${grouped(generated.target)}`,
+    "",
+    `Generated by ${SELF_PATH} from upstream ${upstreamTip.slice(0, 9)} (protocol ${generated.upstreamVersion}):`,
+    `${grouped(PROTOCOL_OFFSET)} + upstream's version in protocol.ts and protocol-fingerprint.json,`,
+    "the bare upstream version asserted incompatible in the contract test, and the",
+    "wire fingerprint hashed with the offset removed so upstream's recorded sha256 holds.",
+    "The next sync drops this commit and generates it again from upstream's files.",
+    "",
+    GENERATED_TRAILER,
+  ].join("\n");
+  mustGit(["commit", "-q", "-m", message], cwd);
+  return true;
 }
 
 function describeContract() {
   return {
-    allowedPaths: [...ALLOWED_FILES].sort(),
-    allowedPrefixes: [...FORK_ONLY_PREFIXES].sort(),
-    knownConflictResolutions: [
-      `${AGENTS_PATH}: take the fork's version; an upstream edit to it in the range escalates instead`,
-      `${PROTOCOL_PATH}: ${grouped(PROTOCOL_OFFSET)} + upstream's value`,
-      `${CONTRACT_TEST_PATH}: the fork's value true, the bare upstream value false, upstream's own false list untouched`,
-      `a declared product edit path: a hand merge, never a mechanical resolution`,
+    generatedPaths: [...GENERATED_PATHS],
+    generatedCommit: `every sync drops the previous commit carrying "${GENERATED_TRAILER}" and generates a new one at the tip from upstream/main's own files; \`node ${SELF_PATH} --write-protocol\` writes the same files into the current checkout`,
+    conflictResolutions: [
+      `${GENERATED_PATHS.join(", ")}: take upstream's side; the generated commit re-applies the fork's protocol`,
+      `${AGENTS_PATH}: take the fork's side; the fork owns that file`,
+      "any other path: escalate, because the fork edits it and upstream changed it, so the merge is a real one",
     ],
-    protocolRule: `HOST_DAEMON_PROTOCOL_VERSION = ${grouped(PROTOCOL_OFFSET)} + upstream's value; the contract test asserts that value true and the bare upstream value false`,
+    protocolRule: `HOST_DAEMON_PROTOCOL_VERSION = ${grouped(PROTOCOL_OFFSET)} + upstream's value, recorded the same in protocol-fingerprint.json; the contract test asserts the bare upstream value false and the fork's value true`,
     verification: [
-      "git log --no-merges --oneline upstream/main..HEAD carries exactly the fork's own commits, because the rebase flattens the fork's pull-request merges",
-      "git diff --name-only upstream/main..HEAD stays inside allowedPaths, or inside an allowedPrefixes tree that upstream/main does not contain",
-      "the protocol constant and the contract test assertions match protocolRule",
+      "git log --no-merges upstream/main..HEAD holds the fork's previous non-generated commits plus one generated commit",
+      "git diff --name-only upstream/main..HEAD names no file outside what the fork changed before the rebase, plus the generated paths",
+      "every generated path at HEAD equals what the generator produces from upstream/main",
       `HEAD:${AGENTS_PATH} still contains "## Fork Policy"`,
     ],
     push: "git push --force-with-lease=main:<the report's origin/main sha> origin HEAD:main",
+    afterPush: "disable every active GitHub workflow on origin whose file is not .github/workflows/fork-*.yml",
     checkout:
-      "reset --hard <new origin/main> only when the checkout is clean, on main, and at the report's origin/main sha",
+      "reset --hard <new origin/main> only when the checkout is clean, on main, and holds no commit missing from the new tip",
   };
 }
 
-function resolveAgents(context) {
-  const upstreamTouchedAgents =
-    git([
-      "diff",
-      "--quiet",
-      `${context.oldMain}..upstream/main`,
-      "--",
-      AGENTS_PATH,
-    ]).ok === false;
-  if (upstreamTouchedAgents) {
-    throw new Escalate(
-      "upstream changed AGENTS.md in this range; the fork owns that file and needs a human decision",
-    );
-  }
-  return mustGit(["show", `:3:${AGENTS_PATH}`], context.scratch);
-}
-
-function resolveProtocol(context) {
-  const upstreamSide = mustGit(["show", `:2:${PROTOCOL_PATH}`], context.scratch);
-  const upstreamVersion = readProtocolVersion(upstreamSide, "upstream's protocol.ts");
-  if (upstreamVersion > context.upstreamVersion) {
-    throw new Escalate(
-      `upstream's protocol.ts inside the conflict (${upstreamVersion}) is newer than upstream/main (${context.upstreamVersion})`,
-    );
-  }
-  return replaceOnce(
-    upstreamSide,
-    /export const HOST_DAEMON_PROTOCOL_VERSION = [\d_]+ as const;/u,
-    `export const HOST_DAEMON_PROTOCOL_VERSION = ${grouped(context.targetVersion)} as const;`,
-    "HOST_DAEMON_PROTOCOL_VERSION declaration",
+function resolveConflict(path) {
+  if (GENERATED_PATHS.includes(path)) return { stage: 2, path };
+  if (path === AGENTS_PATH) return { stage: 3, path };
+  throw new Escalate(
+    `upstream changed ${path}, which the fork edits; merge the two by hand`,
   );
 }
 
-function resolveContractTest(context) {
-  const upstreamSide = mustGit(["show", `:2:${CONTRACT_TEST_PATH}`], context.scratch);
-  const expected = grouped(context.targetVersion);
-  const bare = String(context.upstreamVersion);
-  const withCurrent = replaceOnce(
-    upstreamSide,
-    new RegExp(
-      `^(\\s*)expect\\(HOST_DAEMON_PROTOCOL_VERSION\\)\\.toBe\\(${bare}\\);$`,
-      "mu",
-    ),
-    `$1expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(${expected});`,
-    `current-version assertion for ${bare}`,
-  );
-  const withCompatibility = replaceOnce(
-    withCurrent,
-    new RegExp(
-      `^(\\s*)expect\\(contract\\.isCompatibleHostDaemonProtocolVersion\\(${bare}\\)\\)\\.toBe\\(true\\);$`,
-      "mu",
-    ),
-    `$1expect(contract.isCompatibleHostDaemonProtocolVersion(${bare})).toBe(false);\n$1expect(contract.isCompatibleHostDaemonProtocolVersion(${expected})).toBe(true);`,
-    `compatibility assertion for ${bare}`,
-  );
-  return withCompatibility;
-}
-
-function resolveKnownConflict(path, context) {
-  if (path === AGENTS_PATH) return resolveAgents(context);
-  if (path === PROTOCOL_PATH) return resolveProtocol(context);
-  if (path === CONTRACT_TEST_PATH) return resolveContractTest(context);
-  if (FORK_EDIT_PATHS.includes(path)) {
+function writeStage(context, { stage, path }) {
+  const shown = git(["show", `:${stage}:${path}`], context.scratch);
+  if (!shown.ok) {
     throw new Escalate(
-      `upstream changed ${path}, which the fork edits; merge the two by hand`,
+      `${path} was deleted on one side (no stage ${stage}); a modify/delete conflict needs a human`,
     );
   }
-  throw new Escalate(`no documented resolution for ${path}`);
+  writeFileSync(join(context.scratch, path), shown.out, "utf8");
 }
 
 function prepareScratch(context) {
@@ -263,117 +251,94 @@ function prepareScratch(context) {
   mustGit(["worktree", "add", "--force", "--detach", scratch, context.oldMain]);
 }
 
-function continueRebase(context) {
-  return git([...REBASE_OPTIONS, "rebase", "--continue"], context.scratch);
+function sequenceEditor(dropped) {
+  const directory = mkdtempSync(join(tmpdir(), "bb-fork-sync-todo-"));
+  const file = join(directory, "drop-generated.mjs");
+  writeFileSync(
+    file,
+    `import { readFileSync, writeFileSync } from "node:fs";
+const dropped = ${JSON.stringify(dropped)};
+const todo = process.argv[2];
+const edited = readFileSync(todo, "utf8")
+  .split("\\n")
+  .map((line) => {
+    const match = line.match(/^pick ([0-9a-f]+) /u);
+    if (match && dropped.some((sha) => sha.startsWith(match[1]))) return \`drop \${line.slice(5)}\`;
+    return line;
+  })
+  .join("\\n");
+writeFileSync(todo, edited);
+`,
+    "utf8",
+  );
+  return { command: `${JSON.stringify(process.execPath)} ${JSON.stringify(file)}`, directory };
 }
 
 function rebase(context) {
   const resolved = new Set();
-  let result = git(
-    [...REBASE_OPTIONS, "rebase", "upstream/main"],
-    context.scratch,
-  );
-  let round = 0;
-  while (!result.ok) {
-    round += 1;
-    if (round > CONFLICT_ROUND_LIMIT) {
-      throw new Escalate(`rebase did not converge within ${CONFLICT_ROUND_LIMIT} conflict rounds`);
-    }
-    const unmerged = lines(
-      mustGit(["diff", "--name-only", "--diff-filter=U"], context.scratch),
+  const editor = sequenceEditor(context.previousGenerated);
+  try {
+    let result = git(
+      [...REBASE_OPTIONS, "rebase", "-i", "--empty=drop", "upstream/main"],
+      context.scratch,
+      { GIT_SEQUENCE_EDITOR: editor.command },
     );
-    if (unmerged.length === 0) {
-      const staged = mustGit(
-        ["diff", "--cached", "--name-only"],
-        context.scratch,
-      ).trim();
-      if (staged.length === 0) {
-        throw new Escalate(
-          `rebase stopped without conflicts: ${result.err.split("\n").at(-1) ?? "(no stderr)"}`,
-        );
+    let round = 0;
+    while (!result.ok) {
+      round += 1;
+      if (round > CONFLICT_ROUND_LIMIT) {
+        throw new Escalate(`rebase did not converge within ${CONFLICT_ROUND_LIMIT} conflict rounds`);
       }
-      result = continueRebase(context);
-      continue;
-    }
-    const undocumented = unmerged.filter((path) => !KNOWN_CONFLICTS.includes(path));
-    if (undocumented.length > 0) {
-      throw new Escalate(
-        `conflict outside the documented set: ${undocumented.join(", ")} (all conflicts: ${unmerged.join(", ")})`,
+      const unmerged = lines(
+        mustGit(["diff", "--name-only", "--diff-filter=U"], context.scratch),
       );
+      if (unmerged.length === 0) {
+        const staged = mustGit(["diff", "--cached", "--name-only"], context.scratch).trim();
+        if (staged.length === 0) {
+          throw new Escalate(
+            `rebase stopped without conflicts: ${result.err.split("\n").at(-1) ?? "(no stderr)"}`,
+          );
+        }
+      } else {
+        const resolutions = unmerged.map((path) => resolveConflict(path));
+        for (const resolution of resolutions) {
+          writeStage(context, resolution);
+          resolved.add(resolution.path);
+        }
+        mustGit(["add", "--", ...unmerged], context.scratch);
+      }
+      result = git([...REBASE_OPTIONS, "rebase", "--continue"], context.scratch);
     }
-    for (const path of unmerged) {
-      writeFileSync(
-        join(context.scratch, path),
-        resolveKnownConflict(path, context),
-        "utf8",
-      );
-      resolved.add(path);
-    }
-    mustGit(["add", "--", ...unmerged], context.scratch);
-    result = continueRebase(context);
+  } finally {
+    rmSync(editor.directory, { recursive: true, force: true });
   }
   return resolved;
 }
 
-function isDeclaredPath(path, upstreamFiles) {
-  if (ALLOWED_FILES.has(path)) return true;
-  return FORK_ONLY_PREFIXES.some(
-    (prefix) => path.startsWith(prefix) && !upstreamFiles.has(path),
-  );
-}
-
-function verify(context) {
+function verify(context, generated) {
   const changed = lines(
     mustGit(["diff", "--name-only", "upstream/main..HEAD"], context.scratch),
   );
-  const upstreamFiles = new Set(
-    lines(
-      mustGit(
-        ["ls-tree", "-r", "--name-only", "upstream/main"],
-        context.scratch,
-      ),
-    ),
-  );
-  const unexpected = changed.filter((path) => !isDeclaredPath(path, upstreamFiles));
+  const before = new Set([...context.changedBefore, ...GENERATED_PATHS]);
+  const unexpected = changed.filter((path) => !before.has(path));
   if (unexpected.length > 0) {
     throw new Escalate(
-      `the rebased tip changes files the fork does not own: ${unexpected.join(", ")}; declare them in ${SELF_PATH} (ALLOWED_FILES for a fork-only file, FORK_ONLY_PREFIXES for a fork-only tree, FORK_EDIT_PATHS for a product edit) or drop the change`,
+      `the rebased tip changes files the fork did not change before the rebase: ${unexpected.join(", ")}`,
     );
   }
-  const missing = KNOWN_CONFLICTS.filter((path) => !changed.includes(path));
-  if (missing.length > 0) {
-    throw new Escalate(
-      `the rebased tip lost the fork's edits to ${missing.join(", ")}`,
-    );
+  for (const [path, content] of generated.files) {
+    const actual = mustGit(["show", `HEAD:${path}`], context.scratch);
+    if (actual !== content) {
+      throw new Escalate(`HEAD:${path} differs from what the generator produces from upstream/main`);
+    }
   }
   const commits = lines(
-    mustGit(
-      ["log", "--format=%s", "--no-merges", "upstream/main..HEAD"],
-      context.scratch,
-    ),
+    mustGit(["log", "--format=%s", "--no-merges", "upstream/main..HEAD"], context.scratch),
   );
-  if (commits.length !== context.forkCommitCount) {
+  const expected = context.forkCommitCount + (context.generatedCommitted ? 1 : 0);
+  if (commits.length !== expected) {
     throw new Escalate(
-      `expected ${context.forkCommitCount} fork commits on top of upstream, found ${commits.length} (the rebase flattens the fork's pull-request merges, so only non-merge commits are counted): ${commits.join(" | ")}`,
-    );
-  }
-  const expected = grouped(context.targetVersion);
-  const protocolSource = mustGit(["show", `HEAD:${PROTOCOL_PATH}`], context.scratch);
-  if (!protocolSource.includes(`= ${expected} as const`)) {
-    throw new Escalate(
-      `the rebased tip does not carry HOST_DAEMON_PROTOCOL_VERSION = ${expected}`,
-    );
-  }
-  const testSource = mustGit(["show", `HEAD:${CONTRACT_TEST_PATH}`], context.scratch);
-  const assertions = [
-    `expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(${expected});`,
-    `isCompatibleHostDaemonProtocolVersion(${context.upstreamVersion})).toBe(false)`,
-    `isCompatibleHostDaemonProtocolVersion(${expected})).toBe(true)`,
-  ];
-  const absent = assertions.filter((line) => !testSource.includes(line));
-  if (absent.length > 0) {
-    throw new Escalate(
-      `the rebased contract test is missing: ${absent.join(" | ")}`,
+      `expected ${expected} fork commits on top of upstream (${context.forkCommitCount} carried over${context.generatedCommitted ? " + the generated protocol commit" : ""}), found ${commits.length}; a commit upstream already contains is dropped as empty: ${commits.join(" | ")}`,
     );
   }
   const agentsSource = mustGit(["show", `HEAD:${AGENTS_PATH}`], context.scratch);
@@ -396,19 +361,52 @@ function push(context) {
   return "pushed";
 }
 
+function disableUpstreamWorkflows() {
+  if (dryRun) return "not touched (dry run)";
+  const gh = process.env.FORK_SYNC_GH ?? "gh";
+  const listed = spawnSync(
+    gh,
+    ["api", "repos/{owner}/{repo}/actions/workflows", "--paginate", "--jq", '.workflows[] | select(.state == "active") | "\\(.id) \\(.path)"'],
+    { cwd: repo, encoding: "utf8" },
+  );
+  if (listed.status !== 0) {
+    return `could not list workflows: ${(listed.stderr ?? listed.error?.message ?? "").trim()}`;
+  }
+  const disabled = [];
+  const failed = [];
+  for (const line of lines(listed.stdout)) {
+    const [id, path] = line.split(" ");
+    if (FORK_WORKFLOW_PATTERN.test(path)) continue;
+    const result = spawnSync(
+      gh,
+      ["api", "-X", "PUT", `repos/{owner}/{repo}/actions/workflows/${id}/disable`],
+      { cwd: repo, encoding: "utf8" },
+    );
+    (result.status === 0 ? disabled : failed).push(path);
+  }
+  const parts = [];
+  if (disabled.length > 0) parts.push(`disabled ${disabled.join(", ")}`);
+  if (failed.length > 0) parts.push(`could not disable ${failed.join(", ")}`);
+  return parts.length === 0 ? "only fork workflows active" : parts.join("; ");
+}
+
 function syncCheckout(context) {
   if (dryRun) return "not touched (dry run)";
   const dirty = mustGit(["status", "--porcelain"]).trim();
   const branch = git(["symbolic-ref", "--short", "HEAD"]);
-  const head = mustGit(["rev-parse", "HEAD"]).trim();
   if (dirty.length > 0 || !branch.ok || branch.out.trim() !== "main") {
     return "left alone (checkout is dirty or not on main)";
   }
-  if (head !== context.oldMain) {
-    return "left alone (checkout has commits the sync did not produce)";
+  const head = mustGit(["rev-parse", "HEAD"]).trim();
+  const behindOldMain = git(["merge-base", "--is-ancestor", head, context.oldMain]).ok;
+  const unique = lines(mustGit(["cherry", context.newTip, head])).filter((line) =>
+    line.startsWith("+"),
+  );
+  if (!behindOldMain && unique.length > 0) {
+    return `left alone (checkout holds ${unique.length} commit(s) missing from the new tip)`;
   }
   mustGit(["reset", "--hard", context.newTip]);
-  return "fast-forwarded";
+  return "reset to the new tip";
 }
 
 function cleanup(context) {
@@ -422,17 +420,16 @@ function cleanup(context) {
 function triggerEscalation() {
   const automationId = process.env.FORK_SYNC_ESCALATION_AUTOMATION_ID;
   const projectId = process.env.BB_PROJECT_ID;
-  if (!automationId || !projectId) return "";
+  if (!automationId || !projectId) return "escalation not triggered (FORK_SYNC_ESCALATION_AUTOMATION_ID or BB_PROJECT_ID unset)";
   const cli = process.env.BB_CLI ?? "bb";
-  const result = spawnSync(
-    cli,
-    ["automation", "run", automationId, "--project", projectId],
-    { encoding: "utf8" },
-  );
+  const args = ["automation", "run", automationId, "--project", projectId];
+  const runId = process.env.BB_AUTOMATION_RUN_ID;
+  if (runId) args.push("--idempotency-key", `fork-sync-${runId}`);
+  const result = spawnSync(cli, args, { encoding: "utf8" });
   if (result.status === 0) {
     return `escalation automation ${automationId} started`;
   }
-  return `escalation trigger failed: ${(result.stderr ?? "").trim()}`;
+  return `escalation trigger failed: ${(result.stderr ?? result.error?.message ?? "").trim()}`;
 }
 
 function buildReport(reason, context) {
@@ -448,10 +445,7 @@ function buildReport(reason, context) {
   ];
   if (existsSync(context.scratch)) {
     const unmerged = lines(
-      git(
-        ["diff", "--name-only", "--diff-filter=U", "--", "."],
-        context.scratch,
-      ).out,
+      git(["diff", "--name-only", "--diff-filter=U", "--", "."], context.scratch).out,
     );
     if (unmerged.length > 0) details.push(`unmerged: ${unmerged.join(", ")}`);
     const status = lines(git(["status", "--porcelain"], context.scratch).out);
@@ -462,39 +456,25 @@ function buildReport(reason, context) {
     }
   }
   const contract = describeContract();
-  details.push(`allowed paths: ${contract.allowedPaths.join(", ")}`);
-  details.push(`allowed prefixes: ${contract.allowedPrefixes.join(", ")}`);
-  details.push(`known conflict resolutions: ${contract.knownConflictResolutions.join(" | ")}`);
+  details.push(`generated paths: ${contract.generatedPaths.join(", ")}`);
+  details.push(`generated commit: ${contract.generatedCommit}`);
+  details.push(`conflict resolutions: ${contract.conflictResolutions.join(" | ")}`);
   details.push(`protocol rule: ${contract.protocolRule}`);
   details.push(`verification: ${contract.verification.join(" | ")}`);
   details.push(`push: ${contract.push}`);
+  details.push(`after push: ${contract.afterPush}`);
   details.push(`checkout: ${contract.checkout}`);
-  details.push(`contract source: ${join(repo, SELF_PATH)} --describe`);
+  details.push(`contract source: node ${SELF_PATH} --describe, in a checkout of origin/main`);
   mkdirSync(dirname(reportPath), { recursive: true });
   writeFileSync(reportPath, `${details.join("\n")}\n`, "utf8");
   return details;
 }
 
-function reportEscalation(reason, context) {
+function report(prefix, reason, context, trailing = []) {
   const details = buildReport(reason, context);
-  const triggered = triggerEscalation();
-  return [
-    `FORK SYNC ESCALATED: ${reason}`,
-    ...details,
-    `report: ${reportPath}`,
-    triggered,
-  ]
+  return [`${prefix}: ${reason}`, ...details, `report: ${reportPath}`, ...trailing]
     .filter((line) => line.length > 0)
     .join("\n");
-}
-
-function reportFailure(reason, context) {
-  const details = buildReport(reason, context);
-  return [
-    `FORK SYNC FAILED: ${reason}`,
-    ...details,
-    `report: ${reportPath}`,
-  ].join("\n");
 }
 
 function main(context) {
@@ -506,44 +486,52 @@ function main(context) {
     mustGit(["rev-list", "--count", "origin/main..upstream/main"]).trim(),
   );
   if (behind === 0) return "";
-  context.upstreamVersion = readProtocolVersion(
-    mustGit(["show", `upstream/main:${PROTOCOL_PATH}`]),
-    "upstream/main's protocol.ts",
-  );
+  const generated = generatedFiles(context.upstreamTip, repo);
+  context.upstreamVersion = generated.upstreamVersion;
+  context.targetVersion = generated.target;
   context.forkVersion = readProtocolVersion(
     mustGit(["show", `origin/main:${PROTOCOL_PATH}`]),
     "origin/main's protocol.ts",
   );
-  const upstreamTarget = PROTOCOL_OFFSET + context.upstreamVersion;
-  context.targetVersion =
-    upstreamTarget >= context.forkVersion ? upstreamTarget : context.forkVersion + 1;
-  context.forkCommitCount = Number(
+  if (context.forkVersion > context.targetVersion) {
+    throw new Escalate(
+      `the fork's protocol ${context.forkVersion} is ahead of ${grouped(PROTOCOL_OFFSET)} + upstream's ${context.upstreamVersion}; the fork bumped it for its own wire change, which the generator cannot express`,
+    );
+  }
+  const base = mustGit(["merge-base", "origin/main", "upstream/main"]).trim();
+  context.changedBefore = lines(mustGit(["diff", "--name-only", `${base}..origin/main`]));
+  context.previousGenerated = lines(
     mustGit([
-      "rev-list",
-      "--count",
+      "log",
+      "--format=%H",
       "--no-merges",
+      "--fixed-strings",
+      `--grep=${GENERATED_TRAILER}`,
       "upstream/main..origin/main",
-    ]).trim(),
+    ]),
   );
+  context.forkCommitCount =
+    Number(
+      mustGit(["rev-list", "--count", "--no-merges", "upstream/main..origin/main"]).trim(),
+    ) - context.previousGenerated.length;
 
   prepareScratch(context);
   context.scratch = scratch;
   const resolved = rebase(context);
-  verify(context);
+  context.generatedCommitted = commitGenerated(context.scratch, generated, context.upstreamTip);
+  verify(context, generated);
   context.newTip = mustGit(["rev-parse", "HEAD"], context.scratch).trim();
   const pushResult = push(context);
+  const workflowResult = disableUpstreamWorkflows();
   const checkoutResult = syncCheckout(context);
   cleanup(context);
 
-  const resolvedLine =
-    resolved.size === 0
-      ? "conflicts: none"
-      : `conflicts resolved: ${[...resolved].sort().join(", ")}`;
   return [
     `Fork sync: ${behind} upstream commits rebased under ${context.forkCommitCount} fork commits; ${pushResult}`,
     `origin/main ${context.oldMain.slice(0, 9)} -> ${context.newTip.slice(0, 9)}`,
     `protocol version: ${grouped(context.forkVersion)} -> ${grouped(context.targetVersion)} (upstream ${context.upstreamVersion})`,
-    resolvedLine,
+    resolved.size === 0 ? "conflicts: none" : `conflicts resolved: ${[...resolved].sort().join(", ")}`,
+    `workflows: ${workflowResult}`,
     `checkout: ${checkoutResult}`,
   ].join("\n");
 }
@@ -551,16 +539,24 @@ function main(context) {
 const context = { repo, oldMain: "", upstreamTip: "", scratch, newTip: "" };
 if (process.argv.includes("--describe")) {
   process.stdout.write(`${JSON.stringify(describeContract(), null, 2)}\n`);
+} else if (process.argv.includes("--write-protocol")) {
+  const ref = process.env.FORK_SYNC_UPSTREAM_REF ?? "upstream/main";
+  const generated = generatedFiles(ref, process.cwd());
+  writeGenerated(process.cwd(), generated);
+  process.stdout.write(
+    `wrote ${GENERATED_PATHS.join(", ")} for protocol ${grouped(generated.target)} from ${ref}\n`,
+  );
 } else {
   try {
     const summary = main(context);
     if (summary.length > 0) process.stdout.write(`${summary}\n`);
   } catch (error) {
     if (error instanceof Escalate) {
-      process.stdout.write(`${reportEscalation(error.message, context)}\n`);
+      process.stdout.write(`${report("FORK SYNC ESCALATED", error.message, context, [triggerEscalation()])}\n`);
+      process.exitCode = 2;
     } else {
       const detail = error instanceof Error ? error.message : String(error);
-      process.stdout.write(`${reportFailure(`mechanical sync failed: ${detail}`, context)}\n`);
+      process.stdout.write(`${report("FORK SYNC FAILED", `mechanical sync failed: ${detail}`, context)}\n`);
       process.exitCode = 1;
     }
   }
