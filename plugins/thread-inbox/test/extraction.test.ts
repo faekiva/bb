@@ -514,3 +514,86 @@ describe("given an empty reply", () => {
     expect(bench.model.requests).toEqual([]);
   });
 });
+
+describe("given a reply that blocks on an answer and on a token", () => {
+  it("then the extraction reports those two as the blockers a push would announce", async () => {
+    const bench = harness([SIX_KINDS_REPLY]);
+
+    const outcome = await extractThreadItems(bench.deps, TARGET, "reply");
+
+    expect(outcome.newBlockers.map((blocker) => blocker.kind)).toEqual([
+      "ask",
+      "your-task",
+    ]);
+    expect(outcome.newBlockers.every((b) => b.threadId === TARGET.id)).toBe(
+      true,
+    );
+    expect(outcome.newBlockers.map((blocker) => blocker.text)).toEqual([
+      "Which database should the migration target?",
+      "Create a read-only database token.",
+    ]);
+  });
+
+  it("then an ask the reply does not call blocking is not a blocker", async () => {
+    const bench = harness([
+      modelJson({
+        items: [
+          { kind: "ask", text: "Want me to also tidy the docs?" },
+          { kind: "offer", text: "I can tidy the docs.", blocking: true },
+        ],
+      }),
+    ]);
+
+    const outcome = await extractThreadItems(bench.deps, TARGET, "reply");
+
+    expect(outcome.newBlockers).toEqual([]);
+  });
+});
+
+describe("given an item that was already blocking before this extraction", () => {
+  it("then a rewrite that leaves it blocking reports no new blocker", async () => {
+    const bench = harness([SIX_KINDS_REPLY, SIX_KINDS_REPLY]);
+
+    const first = await extractThreadItems(bench.deps, TARGET, "reply");
+    const second = await extractThreadItems(bench.deps, TARGET, "reply");
+
+    expect(first.newBlockers).toHaveLength(2);
+    expect(second.newBlockers).toEqual([]);
+  });
+
+  it("then an item that only now becomes blocking is reported once", async () => {
+    const bench = harness([
+      modelJson({ items: [{ kind: "ask", text: "Which database?" }] }),
+      modelJson({
+        items: [
+          {
+            id: "item-1",
+            kind: "ask",
+            text: "Which database?",
+            blocking: true,
+          },
+        ],
+      }),
+      modelJson({
+        items: [
+          {
+            id: "item-1",
+            kind: "ask",
+            text: "Which database?",
+            blocking: true,
+          },
+        ],
+      }),
+    ]);
+
+    const created = await extractThreadItems(bench.deps, TARGET, "reply");
+    const blocking = await extractThreadItems(bench.deps, TARGET, "reply");
+    const again = await extractThreadItems(bench.deps, TARGET, "reply");
+
+    expect(created.newBlockers).toEqual([]);
+    expect(blocking.newBlockers.map((blocker) => blocker.itemId)).toEqual([
+      "item-1",
+    ]);
+    expect(again.newBlockers).toEqual([]);
+  });
+});
