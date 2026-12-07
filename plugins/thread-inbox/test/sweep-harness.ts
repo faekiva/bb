@@ -156,7 +156,23 @@ export async function load(
           return { output: byId(threadId)?.reply ?? "Nothing else to do." };
         },
         search: async () => ({
-          active: { total: 0, totalCapped: false, results: [] },
+          active: {
+            total: 1,
+            totalCapped: false,
+            results: [
+              {
+                thread: {
+                  id: "thr-docs",
+                  projectId: "proj-1",
+                  title: "Runbook rewrite",
+                  titleFallback: null,
+                  parentThreadId: null,
+                  updatedAt: Date.parse(START),
+                },
+                matches: [],
+              },
+            ],
+          },
           archived: { total: 0, totalCapped: false, results: [] },
         }),
         spawn: async ({ prompt }: { prompt?: string }) => {
@@ -278,7 +294,36 @@ export async function load(
         };
       }
       if (method === "landedSince") {
-        return { commits: [], paths: [], problem: null };
+        return {
+          commits: [
+            {
+              sha: "abc1234deadbeef0001",
+              at: START,
+              subject: "docs: rewrite the runbook",
+              body: "",
+              paths: ["docs/runbook.md"],
+            },
+            {
+              sha: "def5678deadbeef0002",
+              at: START,
+              subject: "chore: unrelated tidy-up",
+              body: "",
+              paths: ["docs/index.md"],
+            },
+            {
+              sha: "cafe1234deadbeef0003",
+              at: START,
+              subject: "fix: read the PR list fresh",
+              body: "",
+              paths: ["src/prs/discover.ts"],
+            },
+          ],
+          paths: [
+            { path: "docs/runbook.md", exists: true },
+            { path: "docs/gone.md", exists: false },
+          ],
+          problem: null,
+        };
       }
       return {};
     },
