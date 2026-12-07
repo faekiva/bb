@@ -163,15 +163,21 @@ async function observationFor(
   token: string,
   repo: ForgejoRepo,
   pull: Record<string, unknown>,
-  branch: string,
+  branch: string | null,
 ): Promise<PrObservation> {
   const number = pullNumber(pull);
   const url = getString(pull, "html_url");
   const head = getObject(pull, "head") ?? {};
+  const branchRef = getString(head, "ref") ?? branch;
   const baseRef = getString(getObject(pull, "base") ?? {}, "ref");
-  if (number === null || url === null || baseRef === null) {
+  if (
+    number === null ||
+    url === null ||
+    branchRef === null ||
+    baseRef === null
+  ) {
     throw new Error(
-      `Forgejo described a pull request for ${branch} without the number, URL or base branch`,
+      `Forgejo described pull request ${String(number ?? "?")} without the number, URL, head branch or base branch`,
     );
   }
   const merged = getBoolean(pull, "merged") === true;
@@ -186,7 +192,7 @@ async function observationFor(
     title: getString(pull, "title") ?? `#${String(number)}`,
     state,
     draft: getBoolean(pull, "draft") === true,
-    branch,
+    branch: branchRef,
     baseBranch: baseRef,
     mergeability: mergeabilityOf(
       getBoolean(pull, "mergeable"),
@@ -198,6 +204,38 @@ async function observationFor(
       : { total: 0, passing: 0, failing: [], pending: [] },
     review: open ? await reviewFor(deps, base, token, number) : "none",
   });
+}
+
+async function pullByNumber(
+  deps: ForgejoDeps,
+  base: string,
+  token: string,
+  number: number,
+): Promise<Record<string, unknown> | null> {
+  try {
+    const raw = await getJson(
+      deps,
+      `${base}/pulls/${String(number)}`,
+      token,
+      "a pull request",
+    );
+    return asObject(raw);
+  } catch (error: unknown) {
+    if (error instanceof Error && /HTTP 404/u.test(error.message)) return null;
+    throw error;
+  }
+}
+
+export async function observeForgejoPullRequestByNumber(
+  deps: ForgejoDeps,
+  repo: ForgejoRepo,
+  number: number,
+): Promise<PrObservation | null> {
+  const base = `https://${repo.host}/api/v1/repos/${repo.repo}`;
+  const token = await deps.token(repo.host);
+  const pull = await pullByNumber(deps, base, token, number);
+  if (pull === null) return null;
+  return observationFor(deps, base, token, repo, pull, null);
 }
 
 export async function observeForgejoPullRequests(
