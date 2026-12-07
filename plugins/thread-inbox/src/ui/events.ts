@@ -9,6 +9,7 @@ export const EVENT_LABELS = {
   "thread-unarchived": "Thread unarchived",
   "thread-shelved": "Thread shelved",
   "thread-unshelved": "Thread unshelved",
+  "thread-nudged": "Nudge sent",
   "find-filed": "Find filed",
   "pr-merged": "Pull request merged",
 } as const satisfies Record<InboxEvent["kind"], string>;
