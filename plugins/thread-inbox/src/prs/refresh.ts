@@ -1,6 +1,10 @@
 import { errorMessage } from "../errors.js";
 import type { InboxThread } from "../read/inbox-threads.js";
-import type { FoundPullRequest, PrScan } from "./discover.js";
+import type {
+  FoundPullRequest,
+  LinkedPullRequest,
+  PrScan,
+} from "./discover.js";
 import type { PrReconcileOutcome } from "./reconcile.js";
 import type { PrEntry, PrProblem } from "./types.js";
 
@@ -8,8 +12,12 @@ export const PR_REFRESH_TTL_MS = 30_000;
 
 export interface PrRefreshDeps {
   threads: () => Promise<readonly InboxThread[]>;
+  linked: () => Promise<readonly LinkedPullRequest[]>;
   discover: (threads: readonly InboxThread[]) => Promise<PrScan>;
-  reconcile: (found: readonly FoundPullRequest[]) => Promise<PrReconcileOutcome>;
+  discoverLinked: (linked: readonly LinkedPullRequest[]) => Promise<PrScan>;
+  reconcile: (
+    found: readonly FoundPullRequest[],
+  ) => Promise<PrReconcileOutcome>;
   now?: () => number;
   ttlMs?: number;
   log?: { warn(message: string): void };
@@ -30,6 +38,26 @@ interface Cached extends PrRefreshResult {
   readonly at: number;
 }
 
+function foundKey(entry: FoundPullRequest): string {
+  const pr = entry.pr;
+  return `${entry.threadId}\u0000${pr.forge}\u0000${pr.host}\u0000${pr.repo}\u0000${String(pr.number)}\u0000${pr.branch}`;
+}
+
+function mergeFound(
+  first: readonly FoundPullRequest[],
+  second: readonly FoundPullRequest[],
+): FoundPullRequest[] {
+  const seen = new Set(first.map(foundKey));
+  const merged = [...first];
+  for (const entry of second) {
+    const key = foundKey(entry);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(entry);
+  }
+  return merged;
+}
+
 export function createPrRefresher(deps: PrRefreshDeps): PrRefresher {
   const now = deps.now ?? Date.now;
   const ttlMs = deps.ttlMs ?? PR_REFRESH_TTL_MS;
@@ -39,10 +67,20 @@ export function createPrRefresher(deps: PrRefreshDeps): PrRefresher {
   const run = async (): Promise<PrRefreshResult> => {
     const threads = await deps.threads();
     const scan = await deps.discover(threads);
-    const outcome = await deps.reconcile(scan.found);
+    const linked = await deps.linked();
+    const checked = new Set(
+      scan.checked.map((entry) => `${entry.threadId}\u0000${entry.branch}`),
+    );
+    const outstanding = linked.filter(
+      (entry) => !checked.has(`${entry.threadId}\u0000${entry.ref.branch}`),
+    );
+    const stored =
+      outstanding.length === 0 ? null : await deps.discoverLinked(outstanding);
+    const found = mergeFound(scan.found, stored?.found ?? []);
+    const outcome = await deps.reconcile(found);
     const result: PrRefreshResult = {
       pullRequests: outcome.entries,
-      problems: scan.problems,
+      problems: [...scan.problems, ...(stored?.problems ?? [])],
       checkedAt: new Date(now()).toISOString(),
     };
     cached = { ...result, at: now() };
@@ -54,14 +92,20 @@ export function createPrRefresher(deps: PrRefreshDeps): PrRefresher {
 
   return {
     async list(query = {}) {
-      if (query.refresh !== true && cached !== null && now() - cached.at < ttlMs) {
+      if (
+        query.refresh !== true &&
+        cached !== null &&
+        now() - cached.at < ttlMs
+      ) {
         return cached;
       }
       if (inFlight !== null) return inFlight;
       const pending = run()
         .catch((error: unknown) => {
           const reason = errorMessage(error);
-          deps.log?.warn(`thread-inbox could not read pull requests: ${reason}`);
+          deps.log?.warn(
+            `thread-inbox could not read pull requests: ${reason}`,
+          );
           throw error;
         })
         .finally(() => {

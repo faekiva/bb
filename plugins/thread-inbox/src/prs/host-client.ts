@@ -13,16 +13,18 @@ export interface PrHost {
 
 const OBSERVE_TIMEOUT_MS = 120_000;
 
-export function createPrHostClient(
-  bb: Pick<BbPluginApi, "hosts">,
-): PrHost {
+export function createPrHostClient(bb: Pick<BbPluginApi, "hosts">): PrHost {
   const client = bb.hosts.experimental_client({ contract: prHostContract });
 
   return {
     observePullRequests: ({ hostId, targets }) =>
-      client.call("observePullRequests", { targets }, {
-        hostId,
-        timeoutMs: OBSERVE_TIMEOUT_MS,
-      }),
+      client.call(
+        "observePullRequests",
+        { targets },
+        {
+          hostId,
+          timeoutMs: OBSERVE_TIMEOUT_MS,
+        },
+      ),
   };
 }
