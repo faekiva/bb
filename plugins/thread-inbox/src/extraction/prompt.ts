@@ -49,7 +49,10 @@ reply of an agent working on something else.
 ## What you get
 
 - The thread's id and title.
-- The items already open for this thread, each with its id.
+- The items already open for this thread, each with its id. An item marked
+  "waitingPicker" is a question card the thread put in front of the user; it
+  keeps itself current and closes itself, so leave it alone — do not restate
+  its question and do not return it.
 - The thread's final reply — the last thing its agent said before going idle.
 
 ## What you return
@@ -130,6 +133,7 @@ function renderOpenItems(openItems: Item[]): string {
     kind: item.kind,
     text: item.text,
     ...(item.detail === undefined ? {} : { detail: item.detail }),
+    ...(item.picker === undefined ? {} : { waitingPicker: true }),
   }));
   const rest = openItems.length - shown.length;
   const more =
