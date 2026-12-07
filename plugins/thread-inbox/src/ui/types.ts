@@ -6,6 +6,14 @@ export type ItemsListResult = StandardSchemaV1InferOutput<
 >;
 export type InboxItem = ItemsListResult["items"][number];
 
+export type PendingAnswersResult = StandardSchemaV1InferOutput<
+  (typeof inboxRpcContract)["answers_pending"]["output"]
+>;
+export type PendingAnswer = PendingAnswersResult["answers"][number];
+
+export type SuggestedAnswer = InboxItem["answers"][number];
+export type AnswerRoute = SuggestedAnswer["route"];
+
 export type ThreadsListResult = StandardSchemaV1InferOutput<
   (typeof inboxRpcContract)["threads_list"]["output"]
 >;
