@@ -4,8 +4,14 @@ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { afterEach, describe, expect, it } from "vitest";
 import { type FocusReport, focusReportSchema } from "../src/focus.js";
 import { inboxRpcContract } from "../src/rpc.js";
-import type { InboxEvent, InboxItem, InboxThread } from "../src/ui/types.js";
+import type {
+  InboxEvent,
+  InboxItem,
+  InboxThread,
+  PendingAnswer,
+} from "../src/ui/types.js";
 import {
+  AT,
   event,
   item,
   SIX_KIND_ITEMS,
@@ -22,18 +28,22 @@ if (navPanel === undefined) throw new Error("app registers no inbox panel");
 
 function render(threadId: string | null) {
   const reports: FocusReport[] = [];
-  const slot = renderSlot(overlay, {}, {
-    context: { threadId },
-    rpc: {
-      focus_report: (input) => {
-        const report = focusReportSchema.parse(input);
-        reports.push(report);
-        return {
-          focusedThreadIds: report.threadId === null ? [] : [report.threadId],
-        };
+  const slot = renderSlot(
+    overlay,
+    {},
+    {
+      context: { threadId },
+      rpc: {
+        focus_report: (input) => {
+          const report = focusReportSchema.parse(input);
+          reports.push(report);
+          return {
+            focusedThreadIds: report.threadId === null ? [] : [report.threadId],
+          };
+        },
       },
     },
-  });
+  );
   return { slot, reports };
 }
 
@@ -50,12 +60,56 @@ function inboxRpc(data: InboxData) {
       items_list: () => ({ items: data.items }),
       threads_list: () => ({ threads: data.threads }),
       changelog_list: () => ({ events: data.events }),
+      answers_pending: () => ({ answers: [] }),
+    },
+  };
+}
+
+interface PressedAnswer {
+  itemId: string;
+  text: string;
+  route: PendingAnswer["route"];
+}
+
+function answeringRpc(data: InboxData) {
+  const pending: PendingAnswer[] = [];
+  return {
+    experimental_rpcContract: inboxRpcContract,
+    rpc: {
+      items_list: () => ({ items: data.items }),
+      threads_list: () => ({ threads: data.threads }),
+      changelog_list: () => ({ events: data.events }),
+      answers_pending: () => ({ answers: pending }),
+      answer_send: (input: unknown) => {
+        const pressed = input as PressedAnswer;
+        const answer: PendingAnswer = {
+          itemId: pressed.itemId,
+          threadId: "thr-migration",
+          text: pressed.text,
+          route: pressed.route,
+          pressedAt: AT,
+          undoUntil: AT,
+        };
+        pending.splice(0, pending.length, answer);
+        return { pending: answer };
+      },
+      answer_undo: (input: unknown) => {
+        const { itemId } = input as { itemId: string };
+        const index = pending.findIndex((answer) => answer.itemId === itemId);
+        const undone = index >= 0;
+        if (undone) pending.splice(index, 1);
+        return { undone };
+      },
     },
   };
 }
 
 function renderPanel(subPath: string, data: InboxData) {
   return renderSlot(navPanel!, { subPath }, inboxRpc(data));
+}
+
+function renderAnsweringPanel(subPath: string, data: InboxData) {
+  return renderSlot(navPanel!, { subPath }, answeringRpc(data));
 }
 
 const NOTHING: readonly never[] = [];
@@ -111,7 +165,9 @@ describe("given open items waiting on the user in several threads", () => {
     const slot = renderPanel("", data);
 
     const asks = await slot.findByRole("region", { name: "Asks" });
-    expect(within(asks).getByText("Which database should the migration use?")).toBeTruthy();
+    expect(
+      within(asks).getByText("Which database should the migration use?"),
+    ).toBeTruthy();
     expect(within(asks).getByText("Migrate to Postgres")).toBeTruthy();
     expect(within(asks).getByText("Which CI runner do you want?")).toBeTruthy();
     expect(within(asks).getByText("Fix the flaky test")).toBeTruthy();
@@ -270,7 +326,9 @@ describe("given a thread with children and grandchildren that have open items", 
   it("then its view shows its own items and every descendant's, grouped by child", async () => {
     const slot = renderPanel("thread/thr-root", data);
 
-    expect(await slot.findByText("Which branch should this land on?")).toBeTruthy();
+    expect(
+      await slot.findByText("Which branch should this land on?"),
+    ).toBeTruthy();
     expect(slot.getByText("Write the runbook")).toBeTruthy();
     expect(slot.getByText("I can also update the runbook.")).toBeTruthy();
     expect(slot.getByText("Check the preview")).toBeTruthy();
@@ -338,7 +396,11 @@ describe("given the Inbox sidebar over threads with open items", () => {
     const sidebar = navPanel?.experimental_sidebar;
     if (sidebar === undefined) throw new Error("no sidebar registered");
 
-    const slot = renderSlot({ component: sidebar }, { subPath: "" }, inboxRpc(data));
+    const slot = renderSlot(
+      { component: sidebar },
+      { subPath: "" },
+      inboxRpc(data),
+    );
 
     expect(await slot.findByText("Ship the migration")).toBeTruthy();
     expect(slot.getByText("Write the runbook")).toBeTruthy();
@@ -351,6 +413,178 @@ describe("given the Inbox sidebar over threads with open items", () => {
       path: "inbox",
       options: { subPath: "thread/thr-child" },
     });
+
+    slot.unmount();
+  });
+});
+
+describe("given an Ask whose extraction recommended an answer", () => {
+  const data: InboxData = {
+    items: [
+      item({
+        id: "i-db",
+        threadId: "thr-migration",
+        kind: "ask",
+        text: "Which database should the migration use?",
+        detail:
+          "The deploy scripts already point at the shared Postgres, so choosing it keeps this a one-step migration.",
+        answers: [
+          {
+            label: "Postgres",
+            text: "Use the shared Postgres.",
+            route: "thread",
+          },
+          { label: "SQLite", text: "Keep it local.", route: "child" },
+        ],
+      }),
+    ],
+    threads: [thread("thr-migration", "Migrate to Postgres")],
+    events: NOTHING,
+  };
+
+  async function card(slot: {
+    findByText(text: string): Promise<HTMLElement>;
+  }) {
+    const text = await slot.findByText(
+      "Which database should the migration use?",
+    );
+    const found = text.closest<HTMLElement>("[data-item-id]");
+    if (found === null) throw new Error("the item rendered no row");
+    return found;
+  }
+
+  it("then the recommended answer comes first, with a free-text reply and an Explain that shows the full picture", async () => {
+    const slot = renderPanel("", data);
+    const row = await card(slot);
+
+    const presses = [...row.querySelectorAll("[data-answer-press]")].map(
+      (button) => button.getAttribute("data-answer-press"),
+    );
+    expect(presses).toEqual(["Postgres", "SQLite"]);
+    expect(within(row).getByLabelText("Answer in your own words")).toBeTruthy();
+    expect(
+      within(row).queryByText(
+        "The deploy scripts already point at the shared Postgres, so choosing it keeps this a one-step migration.",
+      ),
+    ).toBeNull();
+
+    fireEvent.click(within(row).getByText("Explain"));
+
+    expect(
+      within(row).getByText(
+        "The deploy scripts already point at the shared Postgres, so choosing it keeps this a one-step migration.",
+      ),
+    ).toBeTruthy();
+    expect(within(row).getByText("Use the shared Postgres.")).toBeTruthy();
+    expect(within(row).getByText("Keep it local.")).toBeTruthy();
+
+    slot.unmount();
+  });
+
+  it("then each answer says where it goes and the route can be flipped before pressing", async () => {
+    const slot = renderAnsweringPanel("", data);
+    const row = await card(slot);
+
+    const routes = () =>
+      [...row.querySelectorAll("[data-answer-route]")].map((answer) =>
+        answer.getAttribute("data-answer-route"),
+      );
+    const labels = () =>
+      [...row.querySelectorAll("[data-answer-press]")].map(
+        (button) => button.textContent,
+      );
+
+    expect(routes()).toEqual(["thread", "child"]);
+    expect(labels()).toEqual([
+      "PostgresGoes to the thread",
+      "SQLiteStarts a child thread",
+    ]);
+
+    fireEvent.click(within(row).getByLabelText("Flip the route for SQLite"));
+
+    expect(routes()).toEqual(["thread", "thread"]);
+    expect(labels()).toEqual([
+      "PostgresGoes to the thread",
+      "SQLiteGoes to the thread",
+    ]);
+    expect(within(row).queryByText("Starts a child thread")).toBeNull();
+
+    fireEvent.click(within(row).getByLabelText("Press SQLite"));
+
+    expect(
+      slot.inspection.rpcCalls.filter((call) => call.method === "answer_send"),
+    ).toEqual([
+      {
+        method: "answer_send",
+        input: {
+          itemId: "i-db",
+          text: "Keep it local.",
+          route: "thread",
+        },
+      },
+    ]);
+
+    slot.unmount();
+  });
+
+  it("then a pressed answer holds for three seconds with an Undo, and Undo leaves nothing sent", async () => {
+    const slot = renderAnsweringPanel("", data);
+    const row = await card(slot);
+
+    fireEvent.click(within(row).getByLabelText("Press Postgres"));
+
+    expect(
+      await slot.findByText("Goes to the thread in three seconds…"),
+    ).toBeTruthy();
+    expect(
+      slot.inspection.rpcCalls.filter((call) => call.method === "answer_send"),
+    ).toEqual([
+      {
+        method: "answer_send",
+        input: {
+          itemId: "i-db",
+          text: "Use the shared Postgres.",
+          route: "thread",
+        },
+      },
+    ]);
+
+    fireEvent.click(slot.getByText("Undo"));
+
+    expect(await slot.findByText("Nothing was sent.")).toBeTruthy();
+    expect(slot.queryByText("Goes to the thread in three seconds…")).toBeNull();
+    expect(
+      slot.inspection.rpcCalls.filter((call) => call.method === "answer_undo"),
+    ).toEqual([{ method: "answer_undo", input: { itemId: "i-db" } }]);
+    expect(within(row).getByLabelText("Press Postgres")).toBeTruthy();
+
+    slot.unmount();
+  });
+
+  it("then an answer typed in the user's own words goes where its route says", async () => {
+    const slot = renderAnsweringPanel("", data);
+    const row = await card(slot);
+
+    fireEvent.change(within(row).getByLabelText("Answer in your own words"), {
+      target: { value: "Use Postgres 16 on the shared instance." },
+    });
+    fireEvent.click(
+      within(row).getByLabelText("Flip the route for your own answer"),
+    );
+    fireEvent.click(within(row).getByText("Send"));
+
+    expect(
+      slot.inspection.rpcCalls.filter((call) => call.method === "answer_send"),
+    ).toEqual([
+      {
+        method: "answer_send",
+        input: {
+          itemId: "i-db",
+          text: "Use Postgres 16 on the shared instance.",
+          route: "child",
+        },
+      },
+    ]);
 
     slot.unmount();
   });
