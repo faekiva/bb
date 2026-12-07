@@ -74,6 +74,12 @@ export const pullRequestRefSchema = z.object({
 });
 export type PullRequestRef = z.infer<typeof pullRequestRefSchema>;
 
+export const itemPickerSchema = z.object({
+  interactionId: z.string().min(1),
+  questionId: z.string().min(1),
+});
+export type ItemPicker = z.infer<typeof itemPickerSchema>;
+
 export const itemSchema = z.object({
   id: z.string().min(1),
   threadId: z.string().min(1),
@@ -81,6 +87,7 @@ export const itemSchema = z.object({
   text: z.string().min(1),
   detail: z.string().optional(),
   pullRequest: pullRequestRefSchema.optional(),
+  picker: itemPickerSchema.optional(),
   answers: z.array(suggestedAnswerSchema),
   blocking: z.boolean(),
   premise: z.string().optional(),
@@ -102,6 +109,7 @@ export const newItemSchema = z.object({
   text: z.string().min(1),
   detail: z.string().optional(),
   pullRequest: pullRequestRefSchema.optional(),
+  picker: itemPickerSchema.optional(),
   answers: z.array(suggestedAnswerSchema).default([]),
   blocking: z.boolean().default(false),
   premise: z.string().optional(),
@@ -113,6 +121,7 @@ export const itemPatchSchema = z
     text: z.string().min(1),
     detail: z.string(),
     pullRequest: pullRequestRefSchema,
+    picker: itemPickerSchema,
     answers: z.array(suggestedAnswerSchema),
     blocking: z.boolean(),
     premise: z.string(),
