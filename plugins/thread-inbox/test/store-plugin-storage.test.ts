@@ -12,6 +12,14 @@ import { type StoreHarness, storeContract } from "./store-contract.js";
 
 const START = "2026-12-05T00:00:00.000Z";
 
+const migrationsBefore = (column: string): string[] => {
+  const index = MIGRATIONS.findIndex((statement) =>
+    statement.includes(column),
+  );
+  if (index < 0) throw new Error(`no migration adds ${column}`);
+  return MIGRATIONS.slice(0, index);
+};
+
 storeContract("plugin-storage store", (): StoreHarness => {
   const db = new Database(":memory:");
   applyMigrations(db);
@@ -32,7 +40,10 @@ storeContract("plugin-storage store", (): StoreHarness => {
 describe("given an install from before the verified-check column", () => {
   it("then loading the plugin adds the column and a verified check keeps its evidence", async () => {
     const { bb, harness } = createFakePluginHost({ pluginId: "thread-inbox" });
-    bb.storage.migrate(bb.storage.database(), MIGRATIONS.slice(0, -1));
+    bb.storage.migrate(
+      bb.storage.database(),
+      migrationsBefore("verification_evidence"),
+    );
 
     const store = openPluginStorage(bb);
     const item = await store.createItem({
@@ -50,6 +61,33 @@ describe("given an install from before the verified-check column", () => {
       "Loaded https://example.test/health: 503.",
     );
     expect((await store.getItem(item.id))?.verification).toBe("verified");
+
+    await harness.lifecycle.dispose();
+  });
+});
+
+describe("given an install from before the held-push column", () => {
+  it("then loading the plugin adds the column and a held push survives a read", async () => {
+    const { bb, harness } = createFakePluginHost({ pluginId: "thread-inbox" });
+    bb.storage.migrate(
+      bb.storage.database(),
+      migrationsBefore("notify_pending"),
+    );
+
+    const store = openPluginStorage(bb);
+    const item = await store.createItem({
+      threadId: "thr-1",
+      kind: "ask",
+      text: "I can't continue until the staging health URL is back.",
+      blocking: true,
+      premise: "the staging health URL is broken",
+    });
+    expect(item.notifyPending).toBe(false);
+
+    const held = await store.updateItem(item.id, { notifyPending: true });
+
+    expect(held.notifyPending).toBe(true);
+    expect((await store.getItem(item.id))?.notifyPending).toBe(true);
 
     await harness.lifecycle.dispose();
   });
