@@ -1,7 +1,7 @@
 import { errorMessage } from "../errors.js";
 import type { InboxStore, Item } from "../store/types.js";
 import { actionableItems } from "./assess.js";
-import type { ShelfState } from "./shelf.js";
+import { localDay, type ShelfState } from "./shelf.js";
 import {
   descendantsFirst,
   type LiveThreads,
@@ -27,8 +27,14 @@ export interface PressDeps {
   >;
   shelf: Pick<
     ShelfState,
-    "shelved" | "recordShelved" | "recordUnshelved" | "forgetResurfacing"
+    | "shelved"
+    | "recordShelved"
+    | "recordUnshelved"
+    | "keepShelved"
+    | "forgetResurfacing"
   >;
+  now?: () => Date;
+  onUnshelved?: () => void;
   log?: { warn(message: string): void };
   changed?: () => void;
 }
@@ -56,6 +62,7 @@ export function nudgeMessage(items: readonly Item[]): string {
 }
 
 export function createThreadPress(deps: PressDeps): ThreadPress {
+  const now = deps.now ?? (() => new Date());
   const requireThread = async (threadId: string): Promise<SweepThread> => {
     const thread = await deps.threads.get(threadId);
     if (thread === null) {
@@ -135,6 +142,7 @@ export function createThreadPress(deps: PressDeps): ThreadPress {
         }
         case "unshelve": {
           output.unshelved = await deps.shelf.recordUnshelved(thread.id);
+          if (output.unshelved) deps.onUnshelved?.();
           break;
         }
         case "keep-shelved": {
@@ -145,7 +153,7 @@ export function createThreadPress(deps: PressDeps): ThreadPress {
               `${thread.id} is not shelved, so there is nothing to keep`,
             );
           }
-          await deps.shelf.forgetResurfacing(thread.id);
+          await deps.shelf.keepShelved(thread.id, localDay(now()));
           break;
         }
         case "archive": {

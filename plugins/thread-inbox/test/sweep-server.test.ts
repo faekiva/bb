@@ -8,6 +8,7 @@ import {
   type Spec,
   staleReply,
   statusItem,
+  until,
 } from "./sweep-harness.js";
 
 const START = "2026-12-07T09:00:00.000Z";
@@ -648,5 +649,227 @@ describe("given a press the server cannot honour", () => {
         action: "archive",
       }),
     ).rejects.toThrow(/there is no thread/u);
+  });
+});
+
+describe("given a thread whose pull request is open", () => {
+  const specs: Spec[] = [
+    {
+      id: "thr-pr",
+      title: "Thread inbox PRs",
+      environmentId: "env-pr",
+      workspace: { path: "/repo/pr", branch: "bb/pr" },
+    },
+  ];
+
+  async function withPullRequest(fixture: Fixture): Promise<string> {
+    vi.setSystemTime(new Date(at(-2)));
+    await statusItem(fixture, "thr-pr");
+    const item = await fixture.store.createItem({
+      threadId: "thr-pr",
+      kind: "pr",
+      text: "PR #21 on GitHub: Thread inbox PRs",
+      pullRequest: {
+        forge: "github",
+        host: "github.com",
+        repo: "faekiva/bb",
+        number: 21,
+        url: "https://github.com/faekiva/bb/pull/21",
+        title: "Thread inbox PRs",
+        branch: "bb/pr",
+        baseBranch: "main",
+      },
+    });
+    const stale = await fixture.store.createItem({
+      threadId: "thr-pr",
+      kind: "find",
+      text: "The PR list shows a stale number.",
+      premise: "the PR list shows a stale number",
+    });
+    vi.setSystemTime(new Date(START));
+    return `${item.id}\u0000${stale.id}`;
+  }
+
+  it("then a stale verdict cannot close it, however it cites its source, and the thread stays held", async () => {
+    let ids = "";
+    const fixture = await load(specs, (prompt) => {
+      if (!prompt.includes("## Items that have been open more than a day")) {
+        return heldReply([]);
+      }
+      const [prId = "", findId = ""] = ids.split("\u0000");
+      return staleReply([
+        {
+          id: prId,
+          how: "moot",
+          evidence: "That work does not matter any more.",
+          source: "commit deadbeef",
+        },
+        {
+          id: findId,
+          how: "resolved-elsewhere",
+          evidence: "The number is read fresh now.",
+          source: "commit cafe1234",
+        },
+      ]);
+    });
+    ids = await withPullRequest(fixture);
+    const [prId = "", findId = ""] = ids.split("\u0000");
+
+    await fixture.runSweep();
+
+    const all = await fixture.items({ threadId: "thr-pr" });
+    expect(all.find((item) => item.id === prId)?.status).toBe("open");
+    expect(all.find((item) => item.id === prId)?.closure).toBeUndefined();
+    expect(all.find((item) => item.id === findId)?.status).toBe("closed");
+    expect(fixture.archived).toEqual([]);
+    expect(
+      (await fixture.sweepState()).held.map((held) => [held.threadId, held.code]),
+    ).toEqual([["thr-pr", "open-pull-request"]]);
+
+    const stalePrompt = fixture.prompts.find((prompt) =>
+      prompt.includes("## Items that have been open more than a day"),
+    );
+    expect(stalePrompt).not.toContain(prId);
+    expect(stalePrompt).not.toContain("PR #21 on GitHub");
+  });
+
+  it("then an open pull request still holds the thread when the judge closes nothing", async () => {
+    const fixture = await load(specs, (prompt) =>
+      prompt.includes("## Threads the daily check would not archive")
+        ? heldReply([
+            {
+              id: "thr-pr",
+              reason: "Its pull request has not landed, so the review would be lost.",
+            },
+          ])
+        : staleReply([]),
+    );
+    await withPullRequest(fixture);
+
+    await fixture.runSweep();
+
+    expect(fixture.archived).toEqual([]);
+    expect(
+      (await fixture.sweepState()).held.map((held) => held.code),
+    ).toEqual(["open-pull-request"]);
+  });
+});
+
+describe("given a shelved thread with an unchecked claim", () => {
+  const specs: Spec[] = [{ id: "thr-shelved", title: "Parked work" }];
+
+  async function withParkedClaim(fixture: Fixture): Promise<string> {
+    await statusItem(fixture, "thr-shelved");
+    const claim = await fixture.store.createItem({
+      threadId: "thr-shelved",
+      kind: "ask",
+      text: "Can I continue while the staging health URL is down?",
+      blocking: true,
+      premise: "the staging health URL is down",
+    });
+    await fixture.store.appendEvent({
+      kind: "thread-shelved",
+      threadId: "thr-shelved",
+      reason: "parked until the release",
+    });
+    return claim.id;
+  }
+
+  it("then the premise check leaves it alone: no verifier, no settlement, no push", async () => {
+    const fixture = await load(specs, () =>
+      JSON.stringify({
+        verdict: "refuted",
+        evidence: "The staging health URL answers 200.",
+      }),
+    );
+    const claimId = await withParkedClaim(fixture);
+    const promptsBefore = fixture.prompts.length;
+
+    const service = fixture.harness.behavior.runService("verification");
+    await service.done;
+
+    expect(fixture.prompts.length).toBe(promptsBefore);
+    expect(
+      fixture.prompts.some((prompt) => prompt.includes("thr-shelved")),
+    ).toBe(false);
+    const claim = (await fixture.items({ threadId: "thr-shelved" })).find(
+      (item) => item.id === claimId,
+    );
+    expect(claim?.status).toBe("open");
+    expect(claim?.verification).toBe("unverified");
+    expect(fixture.pushes).toEqual([]);
+  });
+
+  it("then unshelving lets the check run again and settle the claim", async () => {
+    const fixture = await load(specs, () =>
+      JSON.stringify({
+        verdict: "verified",
+        evidence: "The staging health URL returns 503.",
+      }),
+    );
+    const claimId = await withParkedClaim(fixture);
+
+    await fixture.rpc("thread_press", {
+      threadId: "thr-shelved",
+      action: "unshelve",
+    });
+
+    const settled = await until(async () => {
+      const claim = (await fixture.items({ threadId: "thr-shelved" })).find(
+        (item) => item.id === claimId,
+      );
+      return claim?.verification === "verified" ? claim : undefined;
+    });
+
+    expect(settled?.status).toBe("open");
+    expect(
+      fixture.prompts.some((prompt) => prompt.includes("thr-shelved")),
+    ).toBe(true);
+  });
+});
+
+describe("given the Tuesday question was pressed Keep shelved", () => {
+  const specs: Spec[] = [
+    { id: "thr-shelved", title: "Parked work", reply: "" },
+  ];
+
+  it("then a second sweep the same Tuesday does not ask again", async () => {
+    const tuesday = new Date("2026-12-08T09:00:00.000Z");
+    const fixture = await load(specs, (prompt) =>
+      prompt.includes("## Items that have been open more than a day")
+        ? staleReply([])
+        : heldReply([]),
+    );
+    await statusItem(fixture, "thr-shelved");
+    vi.setSystemTime(new Date(at(-3)));
+    await fixture.store.appendEvent({
+      kind: "thread-shelved",
+      threadId: "thr-shelved",
+      reason: "parked until the release",
+    });
+    vi.setSystemTime(tuesday);
+
+    await fixture.runSweep();
+    expect(
+      (await fixture.sweepState()).resurfacing.map((entry) => entry.threadId),
+    ).toEqual(["thr-shelved"]);
+
+    await fixture.rpc("thread_press", {
+      threadId: "thr-shelved",
+      action: "keep-shelved",
+    });
+    expect((await fixture.sweepState()).resurfacing).toEqual([]);
+
+    vi.setSystemTime(
+      new Date(Date.parse(tuesday.toISOString()) + 6 * 60 * 60 * 1000),
+    );
+    await fixture.runSweep();
+    expect((await fixture.sweepState()).resurfacing).toEqual([]);
+
+    vi.setSystemTime(new Date("2026-12-15T09:00:00.000Z"));
+    await fixture.runSweep();
+    expect(
+      (await fixture.sweepState()).resurfacing.map((entry) => entry.threadId),
+    ).toEqual(["thr-shelved"]);
   });
 });

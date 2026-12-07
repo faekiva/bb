@@ -62,6 +62,16 @@ export default async function plugin(bb: BbPluginApi) {
   const focus = createFocusRegistry();
   const settings = bb.settings.define(settingsDescriptors);
 
+  const shelf = createShelfState({
+    store,
+    state: {
+      read: () => readSweepState(bb),
+      write: (next) => writeSweepState(bb, next),
+    },
+  });
+  const shelvedIds = async (): Promise<ReadonlySet<string>> =>
+    new Set((await shelf.shelved(new Map())).keys());
+
   const notifications = createPushNotifier(bb);
   const threadTitles = createSdkThreadTitles(bb);
 
@@ -79,10 +89,12 @@ export default async function plugin(bb: BbPluginApi) {
       model: async () => (await readExtractionModels(settings)).unfocused,
     }),
     log: bb.log,
+    shelved: shelvedIds,
     pushes: createVerifiedPushes({
       store,
       notify: notifications,
       log: bb.log,
+      shelved: shelvedIds,
       threadTitle: (threadId) => threadTitles.title(threadId),
     }),
     changed: () => {
@@ -184,13 +196,6 @@ export default async function plugin(bb: BbPluginApi) {
     git,
     log: bb.log,
   });
-  const shelf = createShelfState({
-    store,
-    state: {
-      read: () => readSweepState(bb),
-      write: (next) => writeSweepState(bb, next),
-    },
-  });
   const sweepModel = createThreadModelClient(bb, {
     title: "thread-inbox sweep",
     purpose: "thread-inbox-sweep",
@@ -225,6 +230,9 @@ export default async function plugin(bb: BbPluginApi) {
     threads: liveThreads,
     shelf,
     log: bb.log,
+    onUnshelved: () => {
+      verification.start();
+    },
     changed: publishInbox,
   });
 
