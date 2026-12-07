@@ -24,5 +24,16 @@ export type ChangelogListResult = StandardSchemaV1InferOutput<
 >;
 export type InboxEvent = ChangelogListResult["events"][number];
 
+export type FindDestinationsResult = StandardSchemaV1InferOutput<
+  (typeof inboxRpcContract)["find_destinations"]["output"]
+>;
+export type FindDestinationEntry = FindDestinationsResult["destinations"][number];
+export type FindDestination = FindDestinationEntry["destination"];
+
+export type FileFindResult = StandardSchemaV1InferOutput<
+  (typeof inboxRpcContract)["find_file"]["output"]
+>;
+export type FiledFind = FileFindResult["filed"];
+
 export type ItemKind = InboxItem["kind"];
 export type VerificationState = InboxItem["verification"];

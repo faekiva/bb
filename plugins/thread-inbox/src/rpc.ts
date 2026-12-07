@@ -6,6 +6,12 @@ import {
   answersPendingQuerySchema,
   pendingAnswerSchema,
 } from "./answers/types.js";
+import {
+  fileFindInputSchema,
+  filedFindSchema,
+  findDestinationEntrySchema,
+  findDestinationsQuerySchema,
+} from "./filing/types.js";
 import { focusReportSchema } from "./focus.js";
 import {
   inboxThreadQuerySchema,
@@ -49,5 +55,13 @@ export const inboxRpcContract = defineRpcContract({
   answers_pending: {
     input: answersPendingQuerySchema,
     output: z.object({ answers: z.array(pendingAnswerSchema) }),
+  },
+  find_destinations: {
+    input: findDestinationsQuerySchema,
+    output: z.object({ destinations: z.array(findDestinationEntrySchema) }),
+  },
+  find_file: {
+    input: fileFindInputSchema,
+    output: z.object({ filed: filedFindSchema }),
   },
 });
