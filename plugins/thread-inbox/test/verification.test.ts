@@ -27,7 +27,11 @@ function verdict(name: string, evidence: string): string {
 
 function createBench(
   replies: Array<string | Error>,
-  options: { maxAttempts?: number; concurrency?: number } = {},
+  options: {
+    maxAttempts?: number;
+    concurrency?: number;
+    shelved?: () => Promise<ReadonlySet<string>>;
+  } = {},
 ): Bench {
   const testStore = createTestStore();
   const requests: VerifierRequest[] = [];
@@ -64,6 +68,7 @@ function createBench(
     ...(options.concurrency === undefined
       ? {}
       : { concurrency: options.concurrency }),
+    ...(options.shelved === undefined ? {} : { shelved: options.shelved }),
   });
 
   return {
@@ -400,5 +405,80 @@ describe("given several claims to check at once", () => {
     );
     expect((await bench.store.getItem(refuted.id))?.status).toBe("closed");
     expect((await bench.store.getItem(unclear.id))?.status).toBe("closed");
+  });
+});
+
+describe("given a shelved thread's claim", () => {
+  it("then a verification pass spawns no verifier, settles nothing and pushes nothing", async () => {
+    const parked = new Set(["thr-1"]);
+    const bench = createBench(
+      [verdict("refuted", "The staging health URL answers 200.")],
+      { shelved: async () => parked },
+    );
+    const item = await bench.claim({
+      threadId: "thr-1",
+      kind: "ask",
+      blocking: true,
+    });
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toEqual({
+      claims: 0,
+      verified: 0,
+      dismissed: 0,
+      failed: 0,
+      skipped: 0,
+    });
+    expect(bench.requests).toEqual([]);
+    const parkedItem = await bench.store.getItem(item.id);
+    expect(parkedItem).toMatchObject({
+      status: "open",
+      verification: "unverified",
+    });
+    expect(parkedItem?.closure).toBeUndefined();
+    expect(await bench.store.listEvents()).toEqual([]);
+  });
+
+  it("then a check that settles after the thread was shelved leaves the claim unsettled", async () => {
+    const parked = new Set<string>();
+    const bench = createBench(
+      [verdict("refuted", "The staging health URL answers 200.")],
+      { shelved: async () => parked },
+    );
+    const item = await bench.claim({ threadId: "thr-1", kind: "find" });
+    bench.hooks.onCheck = async () => {
+      parked.add("thr-1");
+    };
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(bench.requests).toHaveLength(1);
+    expect(report.skipped).toBe(1);
+    const unsettled = await bench.store.getItem(item.id);
+    expect(unsettled).toMatchObject({
+      status: "open",
+      verification: "unverified",
+    });
+    expect(unsettled?.closure).toBeUndefined();
+  });
+
+  it("then unshelving it lets the same pass check it again", async () => {
+    const parked = new Set(["thr-1"]);
+    const bench = createBench(
+      [verdict("verified", "The staging health URL returns 503.")],
+      { shelved: async () => parked },
+    );
+    const item = await bench.claim();
+
+    await bench.verifier.verifyPending();
+    expect(bench.requests).toEqual([]);
+
+    parked.clear();
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toMatchObject({ claims: 1, verified: 1 });
+    expect(bench.requests).toHaveLength(1);
+    expect((await bench.store.getItem(item.id))?.verification).toBe("verified");
   });
 });
