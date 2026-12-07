@@ -4,6 +4,11 @@ import {
   type ExtractionOutcome,
   extractThreadItems,
 } from "../extraction/extract.js";
+import {
+  type BlockerDeliveryResult,
+  notifyBlockers,
+} from "../notifications/deliver.js";
+import type { PushNotifier } from "../notifications/types.js";
 
 export interface IdleThread {
   id: string;
@@ -23,11 +28,14 @@ export interface IdleHandlerDeps {
   pluginId: string;
   extraction: ExtractionDeps;
   log: { warn(message: string): void };
+  notifications?: PushNotifier;
 }
+
+export type IdleOutcome = ExtractionOutcome & BlockerDeliveryResult;
 
 export type IdleHandler = (
   event: IdleEvent,
-) => Promise<ExtractionOutcome | undefined>;
+) => Promise<IdleOutcome | undefined>;
 
 export function shouldExtract(
   thread: IdleThread,
@@ -46,15 +54,13 @@ export function shouldExtract(
 export function createIdleHandler(deps: IdleHandlerDeps): IdleHandler {
   const queues = new Map<string, Promise<unknown>>();
 
-  const run = async (
-    event: IdleEvent,
-  ): Promise<ExtractionOutcome | undefined> => {
+  const run = async (event: IdleEvent): Promise<IdleOutcome | undefined> => {
     const { thread, lastAssistantText } = event;
     if (!shouldExtract(thread, lastAssistantText, deps.pluginId)) {
       return undefined;
     }
     try {
-      return await extractThreadItems(
+      const outcome = await extractThreadItems(
         deps.extraction,
         {
           id: thread.id,
@@ -63,6 +69,12 @@ export function createIdleHandler(deps: IdleHandlerDeps): IdleHandler {
         },
         lastAssistantText ?? "",
       );
+      const delivery = await notifyBlockers(
+        { notify: deps.notifications, log: deps.log },
+        { id: thread.id, title: thread.title ?? null },
+        outcome.newBlockers,
+      );
+      return { ...outcome, ...delivery };
     } catch (error: unknown) {
       deps.log.warn(
         `extraction for ${thread.id} failed: ${errorMessage(error)}`,
