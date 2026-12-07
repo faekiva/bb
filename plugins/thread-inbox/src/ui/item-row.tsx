@@ -1,8 +1,10 @@
 import { Icon } from "@/components/ui/icon";
 import { verificationBadge } from "./inbox-data.js";
 import { ItemAnswers } from "./item-answers.js";
+import { ItemFiling } from "./item-filing.js";
 import { KIND_ICONS, KIND_SINGULAR } from "./kinds.js";
 import type { AnswerActions } from "./use-answers.js";
+import type { FilingActions } from "./use-filing.js";
 import type { InboxItem } from "./types.js";
 
 export interface ItemRowProps {
@@ -10,6 +12,7 @@ export interface ItemRowProps {
   thread?: string;
   showKind?: boolean;
   answers: AnswerActions;
+  filing: FilingActions;
   onOpenThread: (threadId: string) => void;
   onOpenThreadInbox: (threadId: string) => void;
 }
@@ -19,6 +22,7 @@ export function ItemRow({
   thread,
   showKind = false,
   answers,
+  filing,
   onOpenThread,
   onOpenThreadInbox,
 }: ItemRowProps) {
@@ -88,6 +92,9 @@ export function ItemRow({
             </p>
           )}
           <ItemAnswers item={item} actions={answers} />
+          {item.kind === "find" ? (
+            <ItemFiling item={item} actions={filing} />
+          ) : null}
         </div>
         <button
           type="button"
