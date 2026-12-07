@@ -220,6 +220,25 @@ export function storeContract(
         expect(await store.getItem(item.id)).toEqual(checked);
       });
 
+      it("then a push held for a premise check is kept across reads", async () => {
+        const item = await store.createItem({
+          threadId: "thr-1",
+          kind: "ask",
+          text: "I can't continue until the staging health URL is back.",
+          blocking: true,
+          premise: "the staging health URL is broken",
+        });
+        expect(item.notifyPending).toBe(false);
+
+        const held = await store.updateItem(item.id, { notifyPending: true });
+        expect(held.notifyPending).toBe(true);
+        expect((await store.getItem(item.id))?.notifyPending).toBe(true);
+
+        const sent = await store.updateItem(item.id, { notifyPending: false });
+        expect(sent.notifyPending).toBe(false);
+        expect((await store.getItem(item.id))?.notifyPending).toBe(false);
+      });
+
       it("then closing says how it ended and why, and the changelog records it", async () => {
         const item = await ask();
         harness.advanceClock();
