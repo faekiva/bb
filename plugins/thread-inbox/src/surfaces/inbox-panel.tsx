@@ -14,6 +14,7 @@ import {
 import { ItemRow } from "../ui/item-row.js";
 import { PANEL_PATH, parseInboxRoute, threadSubPath } from "../ui/route.js";
 import { type AnswerActions, useAnswerActions } from "../ui/use-answers.js";
+import { type FilingActions, useFilingActions } from "../ui/use-filing.js";
 import { useInboxSnapshot } from "../ui/use-inbox.js";
 import { ThreadView } from "./thread-view.js";
 
@@ -30,6 +31,7 @@ export function InboxPanel({ subPath }: PluginNavPanelProps) {
 function InboxTabs() {
   const snapshot = useInboxSnapshot();
   const answers = useAnswerActions(snapshot.pending, snapshot.refetch);
+  const filing = useFilingActions(snapshot.destinations, snapshot.refetch);
   const navigate = useBbNavigate();
   const [tab, setTab] = useState<InboxTab>("inbox");
 
@@ -104,6 +106,7 @@ function InboxTabs() {
                   groups={groups}
                   threadNames={threadNames}
                   answers={answers}
+                  filing={filing}
                   onOpenThread={openThread}
                   onOpenThreadInbox={openThreadInbox}
                 />
@@ -113,6 +116,7 @@ function InboxTabs() {
                   groups={shelved}
                   threadNames={threadNames}
                   answers={answers}
+                  filing={filing}
                   onOpenThread={openThread}
                   onOpenThreadInbox={openThreadInbox}
                 />
@@ -135,6 +139,7 @@ function InboxTabs() {
 interface GroupProps {
   threadNames: ReadonlyMap<string, string>;
   answers: AnswerActions;
+  filing: FilingActions;
   onOpenThread: (threadId: string) => void;
   onOpenThreadInbox: (threadId: string) => void;
 }
@@ -143,6 +148,7 @@ function InboxKinds({
   groups,
   threadNames,
   answers,
+  filing,
   onOpenThread,
   onOpenThreadInbox,
 }: GroupProps & { groups: ReturnType<typeof groupByKind> }) {
@@ -168,6 +174,7 @@ function InboxKinds({
                 item={item}
                 thread={threadNames.get(item.threadId) ?? item.threadId}
                 answers={answers}
+                filing={filing}
                 onOpenThread={onOpenThread}
                 onOpenThreadInbox={onOpenThreadInbox}
               />
@@ -183,6 +190,7 @@ function ShelvedThreads({
   groups,
   threadNames,
   answers,
+  filing,
   onOpenThread,
   onOpenThreadInbox,
 }: GroupProps & { groups: ReturnType<typeof shelvedGroups> }) {
@@ -222,6 +230,7 @@ function ShelvedThreads({
                   item={item}
                   showKind
                   answers={answers}
+                  filing={filing}
                   onOpenThread={onOpenThread}
                   onOpenThreadInbox={onOpenThreadInbox}
                 />
