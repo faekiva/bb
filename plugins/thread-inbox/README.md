@@ -13,7 +13,7 @@ next.
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `server.ts`                     | The bb backend factory. Wires the store, settings, focus registry, model client, events, rpc, and the one-shot backfill; keep it wiring only.                                                                                                                                          |
 | `app.tsx`                       | The frontend entry. It registers the focus-reporting app-wide overlay (the backend has no focus event) and the Inbox nav panel with its sidebar and badge.                                                                                                                             |
-| `src/rpc.ts`                    | The wire contract (`items_list`, `threads_list`, `changelog_list`, `focus_report`, `answer_send`, `answer_undo`, `answers_pending`, `find_destinations`, `find_file`, `prs_list`, `pr_action`) and `toJson`, which drops unset optional fields because JSON has no `undefined`.        |
+| `src/rpc.ts`                    | The wire contract (`items_list`, `threads_list`, `changelog_list`, `focus_report`, `answer_send`, `answer_undo`, `answers_pending`, `find_destinations`, `find_file`, `prs_list`, `pr_action`, `sweep_state`, `thread_press`) and `toJson`, which drops unset optional fields because JSON has no `undefined`.        |
 | `src/channels.ts`               | The one realtime channel name (`thread-inbox`), shared by the backend publish and the frontend subscription.                                                                                                                                                                           |
 | `src/read/inbox-threads.ts`     | The read side of the pane: every open thread's id, display title and parent, plus which threads are shelved.                                                                                                                                                                           |
 | `src/focus.ts`                  | The per-window focus registry and its report schema: one in-memory entry per window, `null` when a window leaves.                                                                                                                                                                      |
@@ -65,11 +65,28 @@ next.
 | `src/prs/host/github.ts`        | The GitHub read: `gh pr list --head <branch> --state all --json …`, whose rollup and review decision come in the same answer.                                                                                                                                                          |
 | `src/prs/host/forge.ts`         | What both forges share: branch-name safety, JSON narrowing, check/review/mergeability normalization.                                                                                                                                                                                   |
 
-| `src/json.ts` | The shared "find the JSON object in a model's answer" helper both the extraction and verdict parsers use. |
+| `src/json.ts` | The shared "find the JSON object in a model's answer" helper the extraction, verdict, stale and held-reason parsers use. |
+| `src/sweep/types.ts` | The sweep's own shapes: the eleven hold codes, the six press actions, the held record, the shelf ask and resurfacing entry, the persisted sweep state, and the `thread_press` / `sweep_state` schemas. |
+| `src/sweep/threads.ts` | The live thread boundary: paged open threads, a single live re-read, pending interactions, the last reply, archive/unarchive, one message, and the subtree/post-order walk. |
+| `src/sweep/assess.ts` | The archive-safety decision, pure: `holdOfThread` (running, failed turn, queued work, open PR, open items, open descendants, never extracted) and `holdOfContent` (pending interaction, empty reply, unreadable checkout, uncommitted work, unpushed commits), plus the plain fallback sentence per code. |
+| `src/sweep/facts.ts` | What a thread's evidence looks like: its workspace state, what landed on main since its oldest item, the paths an item names, later threads, other threads' changelog events, and its descendants' items and worktrees. Every source injected. |
+| `src/sweep/later.ts` | The bb SDK boundary for "a later thread took it": `threads.search` over each thread's own words. |
+| `src/sweep/git.ts` | The server's client over the sweep host contract (`workspaceState`, `landedSince`). |
+| `src/sweep/host-contract.ts` | The host rpc contract: one checkout's branch, uncommitted paths and diff, unpushed commits; main's commits since a date and whether named paths exist. |
+| `src/sweep/host/entry.ts` | The machine-local handlers: `git status`, `git diff HEAD`, `git log HEAD --not --remotes`, `git log origin/main --since`, and the path probes. Every effect injected. |
+| `src/sweep/prompts.ts` | Both sweep briefs and their lenient parsers: the stale judge (evidence only, offers protected, a source or nothing) and the held-reason writer (what would be lost, whether it exists elsewhere, never a count). |
+| `src/sweep/stale.ts` | Closing what the world already resolved: the one-day gate, the candidate filter (no Status, no premise check in flight), the judge call, and the offer guard. |
+| `src/sweep/held.ts` | The batched held-reason writer, six threads per model call. |
+| `src/sweep/shelf.ts` | Shelved-ness from the changelog, the Tuesday rule, the ask with Keep shelved / Unshelve / Archive, and the resurfacing bookkeeping so a Tuesday asks once. |
+| `src/sweep/press.ts` | Every press: Nudge (one message, never on its own), Shelve, Unshelve, Keep shelved, Archive (whole subtree, deepest first) and Unarchive. |
+| `src/sweep/sweep.ts` | The daily run itself: close stale items, then walk the tree children-first archiving only what passes every condition with a live re-read right before each archive, then write the held reasons and the Tuesday resurfacing. |
+| `src/ui/use-press.ts` | The `thread_press` press behind every sweep button, with its per-button pending state and its refusal message. |
+| `src/ui/press-button.tsx` | One press button: label, hint, icon, the disabled state while the press runs. |
+| `src/ui/sweep-list.tsx` | The pane's two sweep sections: the threads the daily check would not archive and whose condition the Inbox does not already show (with what would be lost and Archive / Nudge / Shelve), and Tuesday's shelved threads asking still want this?. |
 | `src/threads.ts` | The `ThreadSource` over `bb.sdk.threads` (paged open threads, latest reply). |
 | `src/store/types.ts` | The one item + changelog shape, the `InboxStore` interface, and its zod schemas (also the rpc schemas). |
 | `src/store/plugin-storage.ts` | The SQLite backend on `bb.storage`, its append-only `MIGRATIONS`, and `openPluginStorage(bb)`. |
-| `src/store/kv.ts` | The only module that touches `bb.storage.kv`: the `backfill:v1` marker that makes the backfill run once. |
+| `src/store/kv.ts` | The only module that touches `bb.storage.kv`: the `backfill:v1` marker that makes the backfill run once, and the `sweep:v1` record (last run, held threads, this week's shelf questions). |
 | `src/store/memory.ts` | The in-memory backend. |
 | `src/surfaces/inbox-panel.tsx` | The nav panel: Inbox, PRs, Shelved and Changelog tabs, and the router from a panel subPath to a thread's own view. |
 | `src/surfaces/thread-view.tsx` | One thread's view: its own items and every descendant's, nested by child. |
@@ -105,6 +122,15 @@ next.
 | `test/prs-actions.test.ts` | Each action's brief and its single child thread: nothing before a press, the land/fix/conflict wording, one fork for two concurrent presses, and the closed / not-a-PR / missing / refused-fork refusals. |
 | `test/prs-server.test.ts` | The whole path through the fake host: every open thread's non-default branch checked in one call per machine, main skipped, no credential in the rpc input, blocked/ready/waiting entries, items with their forge metadata, no duplicate items or events on refresh, merged closure, a reported problem, and the Land press forking the right child. |
 | `test/prs-ui.test.tsx` | The PRs tab: the three sections with their reasons, the three buttons, a disabled action, Land forking only after the press, thread navigation, the empty board, and the Could-not-check list. |
+| `test/sweep-assess.test.ts` | The archive-safety decision on its own: a Status line is not action, the five entry-15 fixtures, uncommitted and unpushed work, pending interaction, failed turn, queued work, never-extracted, unreadable checkout, and the plain fallback sentences. |
+| `test/sweep-stale.test.ts` | Closing stale items: evidence plus source in the closure and the changelog, the one-day gate, an offer that survives thirty days of unrelated activity, an offer closed only when someone did the work, Status and in-flight checks left alone, verdicts without a source dropped. |
+| `test/sweep-held.test.ts` | The held-reason brief and parse: the descendants' items and worktrees, the uncommitted diff and unpushed subjects, no counting language, the fallback when the model answers nothing, and clamping. |
+| `test/sweep-host.test.ts` | The sweep host entry through injected commands: branch/status/diff/unpushed parsing, a non-repository, an unreadable checkout, main's commits with their paths, the path probes, and a checkout with no main. |
+| `test/sweep-shelf.test.ts` | The shelf: newest event wins, Tuesday only, once per Tuesday, an unpressed question that stays, a shelved thread that went away, and the store's shelve/unshelve events. |
+| `test/sweep-press.test.ts` | Every press with fakes: one nudge message and nothing without an open item, idempotent shelve and unshelve, Keep shelved only for a shelved thread, Archive deepest-first over the subtree, Unarchive, and the refusals. |
+| `test/sweep-server.test.ts` | The daily check through the schedule harness: the entry-15 table archived and held with each condition, no autonomous message/fork/task/issue, the stale closure with its changelog evidence, a thread resumed mid-run never archived, a parent held by its child, manual Archive over the subtree, and Tuesday's resurfacing with its three presses. |
+| `test/sweep-ui.test.tsx` | The pane's sweep surfaces: held threads with what would be lost and Archive, Nudge on an offer, Unshelve on a shelved thread with no press before the press, Tuesday's three buttons, and Unarchive on an archived thread's changelog entry. |
+| `test/sweep-harness.ts` | The fake bb host the sweep tests drive: threads with live-only overrides, interactions, workspaces through the host rpc, a model that answers each brief by its marker, and the schedule/event drivers. |
 
 ## Surfaces
 
@@ -349,6 +375,59 @@ before it can land.
   branch reads as "no pull request". GitHub is read through `gh`, so a machine
   without it reports that as the thread's problem rather than failing the tab.
 
+## The daily sweep
+
+One schedule, `daily-sweep` (04:17 server-local), is the only thing in this
+plugin that acts without a press, and it acts on two things only: it closes
+what the world already resolved, and it archives a thread that provably
+finished. Everything else is put in front of the user as a button.
+
+- **Stale items close with their evidence.** An item open more than a day is
+  judged against what the machine and bb actually know: main's commits since it
+  opened (with the paths they touched), a later thread that took the work, other
+  threads' changelog events, and whether the paths the item names exist. A
+  closure must cite its source (`commit abc1234`, `thread thr_x`, `event 42`,
+  `checkout docs/runbook.md`) and that citation is the item's closure evidence
+  and the changelog reason. Age is never evidence, and walking away is not a
+  no: an Offer closes only when the offered work was actually done.
+- **Only a finished thread is archived.** Idle, no failed last turn, nothing
+  queued, no pending interaction, no open Ask / Offer / Your-task / Find / PR
+  (a Status line is not something waiting), items read at least once, a
+  non-empty last reply, no uncommitted or unpushed work, and no open descendant.
+  Anything else is held with the condition it failed.
+- **The subtree decides, children first.** The tree is walked descendants
+  first, so a child is decided before its parent and an unfinished child keeps
+  its parent open. Nothing about a parent's archive can take an unfinished
+  descendant with it.
+- **Live state is re-read immediately before each archive.** The list the run
+  started from may be seconds old; status, `archivedAt` and pending
+  interactions are read again for the one thread about to be archived, and the
+  static conditions are re-checked on that fresh copy. A thread the user just
+  resumed is never archived on a stale snapshot.
+- **A held thread says what would be lost.** One batched model call per six
+  held threads, given the thread's last reply, its own and its descendants' open
+  items, each checkout's uncommitted diff and unpushed commit subjects, and what
+  landed on main — so the sentence says what is actually in the work and
+  whether that content already exists somewhere else, never a count of files or
+  commits. The written reason is persisted with the run; a model that answers
+  nothing leaves a plain factual sentence in its place.
+- **A shelved thread is left entirely alone.** No stale judging, no archive
+  attempt, no held reason, and no place in the pane's Inbox tab — shelving is
+  the user saying "not now". On Tuesday the sweep surfaces it again as an Ask,
+  `still want this?`, with Keep shelved, Unshelve and Archive; the run records
+  which Tuesday it asked, so it asks once that day and again next Tuesday, and
+  Keep shelved drops the question without unshelving anything.
+- **Nothing else acts.** The sweep sends no message, forks no thread, files no
+  task or issue, and shelves nothing; `test/sweep-server.test.ts` asserts the
+  sweep's only SDK effects are the hidden model workers behind its two briefs
+  and the archives it proved. Nudge, Shelve, Unshelve, Keep shelved, Archive and
+  Unarchive are all `thread_press`, and archiving by hand takes the whole
+  subtree deepest-first while the `thread.archived` handler closes what each
+  thread was waiting on (and reopens it on unarchive).
+- **One realtime channel.** Every press publishes `thread-inbox` so an open
+  pane refreshes, and shelving still writes the store's own `thread-shelved` /
+  `thread-unshelved` events — the same ones `listInboxThreads` reads.
+
 ## Rules this package holds itself to
 
 - **One store interface.** Everything outside `src/store/plugin-storage.ts`
@@ -398,9 +477,9 @@ before it can land.
   unreachable between the look and the press fails visibly instead of moving
   the find somewhere else.
 - **Outside resources are injected.** The model client, thread source, bb SDK,
-  git, forges and the workflow-substrate store come in as parameters, so tests
-  run against fakes — that is what lets the whole suite run on the in-memory
-  backend.
+  git, forges, the thread search and the workflow-substrate store come in as
+  parameters, so tests run against fakes — that is what lets the whole suite run
+  on the in-memory backend.
 - **The bundled backfill needs the service.** bb never runs `bb.onInstall` for
   a bundled plugin, so the factory registers the same backfill as a one-shot
   background service, guarded by the `backfill:v1` kv marker. `bb.onInstall` is
