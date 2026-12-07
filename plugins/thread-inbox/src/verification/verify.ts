@@ -1,0 +1,194 @@
+import { errorMessage } from "../errors.js";
+import type { InboxStore, Item } from "../store/types.js";
+import { claimKey, isClaimItem } from "./claim.js";
+import {
+  buildVerificationPrompt,
+  verificationThreadTitle,
+} from "./prompt.js";
+import type { ClaimVerdict } from "./verdict.js";
+import { parseVerdict } from "./verdict.js";
+import type { VerifierThreads } from "./threads.js";
+
+const DEFAULT_MAX_ATTEMPTS = 2;
+const DEFAULT_CONCURRENCY = 3;
+
+export interface VerificationLogger {
+  warn(message: string): void;
+}
+
+export interface ClaimVerifierDeps {
+  store: InboxStore;
+  threads: VerifierThreads;
+  log: VerificationLogger;
+  changed?: () => void;
+  maxAttempts?: number;
+  concurrency?: number;
+}
+
+export type ClaimCheckOutcome = "verified" | "dismissed" | "failed" | "skipped";
+
+export interface VerificationReport {
+  claims: number;
+  verified: number;
+  dismissed: number;
+  failed: number;
+  skipped: number;
+}
+
+export interface ClaimVerifier {
+  verifyPending(): Promise<VerificationReport>;
+  start(): void;
+}
+
+export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
+  const maxAttempts = deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  const concurrency = deps.concurrency ?? DEFAULT_CONCURRENCY;
+  const inFlight = new Set<string>();
+  const attempts = new Map<string, number>();
+
+  const announce = (): void => {
+    deps.changed?.();
+  };
+
+  const stillClaims = async (item: Item): Promise<boolean> => {
+    const current = await deps.store.getItem(item.id);
+    if (current === undefined || current.status !== "open") return false;
+    return (current.premise ?? "").trim() === (item.premise ?? "").trim();
+  };
+
+  const settle = async (
+    item: Item,
+    verdict: ClaimVerdict,
+  ): Promise<ClaimCheckOutcome> => {
+    if (!(await stillClaims(item))) return "skipped";
+    if (verdict.verdict === "verified") {
+      await deps.store.updateItem(item.id, {
+        verification: "verified",
+        verificationEvidence: verdict.evidence,
+      });
+      return "verified";
+    }
+    if (verdict.verdict === "refuted") {
+      await deps.store.updateItem(item.id, { verification: "refuted" });
+    }
+    await deps.store.closeItem(item.id, {
+      how: "premise-refuted",
+      evidence: dismissalReason(verdict),
+    });
+    return "dismissed";
+  };
+
+  const check = async (item: Item): Promise<ClaimCheckOutcome> => {
+    const key = claimKey(item);
+    if (item.verification === "verifying") {
+      deps.log.warn(
+        `premise check for ${item.id} in ${item.threadId} was left unfinished; checking it again`,
+      );
+      await deps.store.updateItem(item.id, { verification: "unverified" });
+    }
+    await deps.store.updateItem(item.id, { verification: "verifying" });
+    announce();
+
+    let output: string;
+    try {
+      output = await deps.threads.check({
+        threadId: item.threadId,
+        itemId: item.id,
+        title: verificationThreadTitle(item),
+        prompt: buildVerificationPrompt({ item }),
+      });
+    } catch (error: unknown) {
+      return fail(key, item, errorMessage(error));
+    }
+
+    const verdict = parseVerdict(output);
+    if (verdict === undefined) {
+      return fail(key, item, "the verifier returned no usable verdict");
+    }
+
+    attempts.delete(key);
+    const outcome = await settle(item, verdict);
+    announce();
+    return outcome;
+  };
+
+  const fail = async (
+    key: string,
+    item: Item,
+    reason: string,
+  ): Promise<ClaimCheckOutcome> => {
+    attempts.set(key, (attempts.get(key) ?? 0) + 1);
+    await deps.store
+      .updateItem(item.id, { verification: "unverified" })
+      .catch(() => undefined);
+    deps.log.warn(`premise check for ${item.id} in ${item.threadId}: ${reason}`);
+    announce();
+    return "failed";
+  };
+
+  const begin = (item: Item): Promise<ClaimCheckOutcome> | undefined => {
+    const key = claimKey(item);
+    if (inFlight.has(key)) return undefined;
+    if (item.verification === "verified") return undefined;
+    if ((attempts.get(key) ?? 0) >= maxAttempts) return undefined;
+    inFlight.add(key);
+    return check(item).finally(() => {
+      inFlight.delete(key);
+    });
+  };
+
+  const verifyPending = async (): Promise<VerificationReport> => {
+    const report: VerificationReport = {
+      claims: 0,
+      verified: 0,
+      dismissed: 0,
+      failed: 0,
+      skipped: 0,
+    };
+    const open = await deps.store.listItems({ status: "open" });
+    const claims = open.filter(isClaimItem);
+    report.claims = claims.length;
+
+    const queue = [...claims];
+    const workers = Array.from(
+      { length: Math.max(1, Math.min(concurrency, queue.length)) },
+      async () => {
+        for (
+          let item = queue.shift();
+          item !== undefined;
+          item = queue.shift()
+        ) {
+          const running = begin(item);
+          if (running === undefined) {
+            report.skipped += 1;
+            continue;
+          }
+          const outcome = await running;
+          if (outcome === "verified") report.verified += 1;
+          else if (outcome === "dismissed") report.dismissed += 1;
+          else if (outcome === "failed") report.failed += 1;
+          else report.skipped += 1;
+        }
+      },
+    );
+    await Promise.all(workers);
+    return report;
+  };
+
+  return {
+    verifyPending,
+    start() {
+      void verifyPending().catch((error: unknown) => {
+        deps.log.warn(`premise checks failed: ${errorMessage(error)}`);
+      });
+    },
+  };
+}
+
+function dismissalReason(verdict: ClaimVerdict): string {
+  const reason =
+    verdict.verdict === "refuted"
+      ? `A verifier thread checked this and the claim does not hold: ${verdict.evidence}`
+      : `A verifier thread could not confirm this claim: ${verdict.evidence}`;
+  return reason.length <= 500 ? reason : `${reason.slice(0, 499)}…`;
+}
