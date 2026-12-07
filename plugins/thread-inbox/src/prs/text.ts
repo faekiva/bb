@@ -1,9 +1,20 @@
 import { FORGE_LABELS } from "../filing/types.js";
-import { PR_ACTION_LABELS, type PrAction, type PrObservation } from "./types.js";
+import {
+  PR_ACTION_LABELS,
+  type PrAction,
+  type PrObservation,
+} from "./types.js";
 
 export type PrRef = Pick<
   PrObservation,
-  "forge" | "host" | "repo" | "number" | "url" | "title" | "branch" | "baseBranch"
+  | "forge"
+  | "host"
+  | "repo"
+  | "number"
+  | "url"
+  | "title"
+  | "branch"
+  | "baseBranch"
 >;
 
 export interface PrBriefInput {

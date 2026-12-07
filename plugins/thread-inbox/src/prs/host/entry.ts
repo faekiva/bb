@@ -99,7 +99,12 @@ export function prHostHandlers(deps: PrHostDeps) {
           continue;
         }
         const problem = repoProblem(repo);
-        if (problem !== null || repo.forge === null || repo.host === null || repo.repo === null) {
+        if (
+          problem !== null ||
+          repo.forge === null ||
+          repo.host === null ||
+          repo.repo === null
+        ) {
           results[index] = problemResult(
             target,
             problem ?? "the thread's checkout has no forge remote",
@@ -153,7 +158,9 @@ export function prHostHandlers(deps: PrHostDeps) {
       }
 
       return {
-        results: results.flatMap((result) => (result === undefined ? [] : [result])),
+        results: results.flatMap((result) =>
+          result === undefined ? [] : [result],
+        ),
       };
     },
   };
