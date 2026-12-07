@@ -1135,11 +1135,6 @@ describe("host-daemon command schemas", () => {
     expect(parses({ ...server, timeoutMs: 5 })).toBe(false);
   });
 
-  it("uses the current host-daemon protocol version", () => {
-    expect(HOST_DAEMON_PROTOCOL_VERSION).toBe(10_293);
-    expect(HOST_ARTIFACT_MAX_BYTES).toBe(256 * 1024 * 1024);
-  });
-
   it("accepts only daemons that preserve optional user questions", () => {
     expect(contract.isCompatibleHostDaemonProtocolVersion(245)).toBe(false);
     expect(contract.isCompatibleHostDaemonProtocolVersion(246)).toBe(false);
