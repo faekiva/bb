@@ -18,6 +18,12 @@ import { createBackfill } from "./src/lifecycle/backfill.js";
 import { createIdleHandler } from "./src/lifecycle/idle.js";
 import { createThreadModelClient } from "./src/model/client.js";
 import { createPushNotifier } from "./src/notifications/push.js";
+import { createPrActions } from "./src/prs/actions.js";
+import { createSdkPrChildStarter } from "./src/prs/delivery.js";
+import { discoverPullRequests } from "./src/prs/discover.js";
+import { createPrHostClient } from "./src/prs/host-client.js";
+import { reconcilePullRequests } from "./src/prs/reconcile.js";
+import { createPrRefresher } from "./src/prs/refresh.js";
 import { listInboxThreads } from "./src/read/inbox-threads.js";
 import { inboxRpcContract, toJson } from "./src/rpc.js";
 import {
@@ -65,12 +71,13 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   const filingHost = createFilingHostClient(bb);
+  const workspaces = createSdkWorkspaceSource(bb);
   const filing = createFindFiler({
     store,
     host: filingHost,
     worlds: createWorldSource({
       host: filingHost,
-      workspaces: createSdkWorkspaceSource(bb),
+      workspaces,
       substrateDir: () => readSubstrateDir(settings),
       log: bb.log,
     }),
@@ -92,6 +99,31 @@ export default async function plugin(bb: BbPluginApi) {
   });
   bb.onDispose(() => {
     answers.dispose();
+  });
+
+  const prHost = createPrHostClient(bb);
+  const pullRequests = createPrRefresher({
+    threads: () => listInboxThreads({ bb, store, pluginId: bb.pluginId }),
+    discover: (threads) =>
+      discoverPullRequests(
+        { workspaces, host: prHost, log: bb.log },
+        threads,
+      ),
+    reconcile: (found) => reconcilePullRequests({ store }, found),
+    log: bb.log,
+    changed: () => {
+      bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
+    },
+  });
+  const prActions = createPrActions({
+    store,
+    workspaces,
+    threads: createSdkThreadTitles(bb),
+    starter: createSdkPrChildStarter(bb),
+    log: bb.log,
+    changed: () => {
+      bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
+    },
   });
 
   bb.events.on("thread.idle", async ({ thread, lastAssistantText }) => {
@@ -137,6 +169,8 @@ export default async function plugin(bb: BbPluginApi) {
     find_destinations: async (query) =>
       toJson({ destinations: await filing.destinations(query) }),
     find_file: async (input) => toJson({ filed: await filing.file(input) }),
+    prs_list: async (query) => toJson(await pullRequests.list(query)),
+    pr_action: async (input) => toJson(await prActions.press(input)),
   });
 
   const backfill = createBackfill({
@@ -169,6 +203,18 @@ export default async function plugin(bb: BbPluginApi) {
         await verification.verifyPending();
       } catch (error: unknown) {
         bb.log.warn(`thread-inbox premise checks failed: ${errorMessage(error)}`);
+      }
+    },
+  });
+
+  bb.background.service("pull-requests", {
+    async start() {
+      try {
+        await pullRequests.list({ refresh: true });
+      } catch (error: unknown) {
+        bb.log.warn(
+          `thread-inbox pull request check failed: ${errorMessage(error)}`,
+        );
       }
     },
   });
