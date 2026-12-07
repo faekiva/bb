@@ -1,0 +1,404 @@
+import { describe, expect, it } from "vitest";
+import type { InboxStore, Item, NewItem } from "../src/store/types.js";
+import type { VerifierRequest, VerifierThreads } from "../src/verification/threads.js";
+import {
+  type ClaimVerifier,
+  createClaimVerifier,
+} from "../src/verification/verify.js";
+import { createTestStore } from "./fixtures.js";
+
+interface Hooks {
+  onCheck?: () => Promise<void>;
+}
+
+interface Bench {
+  store: InboxStore;
+  verifier: ClaimVerifier;
+  requests: VerifierRequest[];
+  warnings: string[];
+  hooks: Hooks;
+  changes(): number;
+  claim(input?: Partial<NewItem>): Promise<Item>;
+}
+
+function verdict(name: string, evidence: string): string {
+  return JSON.stringify({ verdict: name, evidence });
+}
+
+function createBench(
+  replies: Array<string | Error>,
+  options: { maxAttempts?: number; concurrency?: number } = {},
+): Bench {
+  const testStore = createTestStore();
+  const requests: VerifierRequest[] = [];
+  const warnings: string[] = [];
+  const hooks: Hooks = {};
+  let changes = 0;
+  const queued = [...replies];
+
+  const threads: VerifierThreads = {
+    async check(request) {
+      requests.push(request);
+      await hooks.onCheck?.();
+      const reply = queued.shift();
+      if (reply === undefined) throw new Error("no verifier reply queued");
+      if (reply instanceof Error) throw reply;
+      return reply;
+    },
+  };
+
+  const verifier = createClaimVerifier({
+    store: testStore.store,
+    threads,
+    log: {
+      warn(message) {
+        warnings.push(message);
+      },
+    },
+    changed: () => {
+      changes += 1;
+    },
+    ...(options.maxAttempts === undefined
+      ? {}
+      : { maxAttempts: options.maxAttempts }),
+    ...(options.concurrency === undefined
+      ? {}
+      : { concurrency: options.concurrency }),
+  });
+
+  return {
+    store: testStore.store,
+    verifier,
+    requests,
+    warnings,
+    hooks,
+    changes: () => changes,
+    async claim(input = {}) {
+      return testStore.store.createItem({
+        threadId: "thr-1",
+        kind: "find",
+        text: "The staging health URL returns 503.",
+        premise: "the staging health URL is broken",
+        ...input,
+      });
+    },
+  };
+}
+
+describe("given an item resting on a claim a verifier thread confirmed", () => {
+  it("then it shows a spinning check while the verifier runs and a verified check with its evidence after", async () => {
+    const bench = createBench([
+      verdict("verified", "Loaded https://example.test/health: 503 as reported."),
+    ]);
+    const item = await bench.claim();
+
+    let duringCheck: string | undefined;
+    bench.hooks.onCheck = async () => {
+      duringCheck = (await bench.store.getItem(item.id))?.verification;
+    };
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toEqual({
+      claims: 1,
+      verified: 1,
+      dismissed: 0,
+      failed: 0,
+      skipped: 0,
+    });
+    expect(duringCheck).toBe("verifying");
+    expect(bench.changes()).toBeGreaterThanOrEqual(2);
+    expect(bench.requests).toHaveLength(1);
+    expect(bench.requests[0]).toMatchObject({
+      threadId: "thr-1",
+      itemId: item.id,
+    });
+    expect(bench.requests[0]?.prompt).toContain(
+      "<claim>the staging health URL is broken</claim>",
+    );
+
+    const settled = await bench.store.getItem(item.id);
+    expect(settled).toMatchObject({
+      status: "open",
+      verification: "verified",
+      verificationEvidence:
+        "Loaded https://example.test/health: 503 as reported.",
+    });
+    expect(settled?.closure).toBeUndefined();
+    expect(await bench.store.listEvents()).toEqual([]);
+  });
+});
+
+describe("given a claim that does not hold when the verifier uses it", () => {
+  it("then the item is dismissed with the check and its evidence in the changelog", async () => {
+    const bench = createBench([
+      verdict("refuted", "The URL answered 200 OK from this host."),
+    ]);
+    const item = await bench.claim();
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toMatchObject({ claims: 1, dismissed: 1, verified: 0 });
+    expect(await bench.store.listItems()).toEqual([]);
+    const closed = await bench.store.getItem(item.id);
+    expect(closed).toMatchObject({
+      status: "closed",
+      closure: { how: "premise-refuted" },
+    });
+    expect(closed?.closure?.evidence).toContain(
+      "The URL answered 200 OK from this host.",
+    );
+    expect(closed?.verification).toBe("refuted");
+
+    const [event] = await bench.store.listEvents();
+    expect(event).toMatchObject({
+      kind: "item-closed",
+      threadId: "thr-1",
+      itemId: item.id,
+    });
+    expect(event?.reason).toContain("the claim does not hold");
+    expect(event?.reason).toContain("The URL answered 200 OK from this host.");
+  });
+});
+
+describe("given a claim the verifier could not check", () => {
+  it("then the item is dismissed saying what the check could not confirm", async () => {
+    const bench = createBench([
+      verdict("inconclusive", "The host is private and I have no credentials."),
+    ]);
+    const item = await bench.claim();
+
+    await bench.verifier.verifyPending();
+
+    const closed = await bench.store.getItem(item.id);
+    expect(closed).toMatchObject({
+      status: "closed",
+      closure: { how: "premise-refuted" },
+    });
+    const [event] = await bench.store.listEvents();
+    expect(event?.reason).toContain("could not confirm");
+    expect(event?.reason).toContain("no credentials");
+  });
+});
+
+describe("given a verifier that answers with something unusable", () => {
+  it("then the item stays unverified, is not marked verified, and the failure is retried then given up on", async () => {
+    const bench = createBench([
+      "I could not reach the host.",
+      verdict("maybe", "it sort of works"),
+    ]);
+    const item = await bench.claim();
+
+    const first = await bench.verifier.verifyPending();
+    expect(first).toMatchObject({ failed: 1, verified: 0, dismissed: 0 });
+    expect((await bench.store.getItem(item.id))?.verification).toBe(
+      "unverified",
+    );
+    expect(bench.warnings.join("\n")).toContain("no usable verdict");
+
+    const second = await bench.verifier.verifyPending();
+    expect(second).toMatchObject({ failed: 1 });
+    expect((await bench.store.getItem(item.id))?.status).toBe("open");
+
+    const third = await bench.verifier.verifyPending();
+    expect(third).toMatchObject({ failed: 0, skipped: 1 });
+    expect(bench.requests).toHaveLength(2);
+    expect((await bench.store.getItem(item.id))?.verification).toBe(
+      "unverified",
+    );
+  });
+});
+
+describe("given items that rest on nothing about the world", () => {
+  it("then an ask, an offer, a your-task, a status line and a pull request get no verifier", async () => {
+    const bench = createBench([]);
+    for (const kind of ["ask", "offer", "your-task", "status", "pr"] as const) {
+      await bench.store.createItem({
+        threadId: "thr-1",
+        kind,
+        text: `A ${kind} with no premise.`,
+      });
+    }
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toEqual({
+      claims: 0,
+      verified: 0,
+      dismissed: 0,
+      failed: 0,
+      skipped: 0,
+    });
+    expect(bench.requests).toEqual([]);
+    expect(
+      (await bench.store.listItems()).map((item) => item.verification),
+    ).toEqual([
+      "unverified",
+      "unverified",
+      "unverified",
+      "unverified",
+      "unverified",
+    ]);
+  });
+});
+
+describe("given the same claim read by more than one extraction", () => {
+  it("then concurrent passes spawn one verifier and the settled claim is never checked twice", async () => {
+    const bench = createBench([verdict("verified", "503 confirmed.")]);
+    const item = await bench.claim();
+
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let started: (() => void) | undefined;
+    const running = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    bench.hooks.onCheck = async () => {
+      started?.();
+      await held;
+    };
+
+    const first = bench.verifier.verifyPending();
+    const second = bench.verifier.verifyPending();
+    await running;
+    release?.();
+    const [firstReport, secondReport] = await Promise.all([first, second]);
+
+    expect(firstReport).toMatchObject({ verified: 1, skipped: 0 });
+    expect(secondReport).toMatchObject({ verified: 0, skipped: 1 });
+    expect(bench.requests).toHaveLength(1);
+
+    const again = await bench.verifier.verifyPending();
+    expect(again).toMatchObject({ verified: 0, skipped: 1 });
+    expect(bench.requests).toHaveLength(1);
+    expect((await bench.store.getItem(item.id))?.verification).toBe("verified");
+  });
+
+  it("then a rewritten claim is checked again", async () => {
+    const bench = createBench([
+      verdict("verified", "503 confirmed."),
+      verdict("refuted", "It answers 200 OK now."),
+    ]);
+    const item = await bench.claim();
+    await bench.verifier.verifyPending();
+
+    await bench.store.updateItem(item.id, {
+      premise: "the staging health URL is still broken",
+      verification: "unverified",
+    });
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toMatchObject({ claims: 1, dismissed: 1 });
+    expect(bench.requests).toHaveLength(2);
+    expect(bench.requests[1]?.prompt).toContain(
+      "<claim>the staging health URL is still broken</claim>",
+    );
+  });
+
+  it("then a claim rewritten while its check runs is not settled by the stale verdict", async () => {
+    const bench = createBench([verdict("refuted", "It answers 200 OK now.")]);
+    const item = await bench.claim();
+    bench.hooks.onCheck = async () => {
+      await bench.store.updateItem(item.id, {
+        premise: "the staging health URL is still broken",
+        verification: "unverified",
+      });
+    };
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toMatchObject({ dismissed: 0, verified: 0, skipped: 1 });
+    const untouched = await bench.store.getItem(item.id);
+    expect(untouched).toMatchObject({
+      status: "open",
+      verification: "unverified",
+      premise: "the staging health URL is still broken",
+    });
+    expect(untouched?.verificationEvidence).toBeUndefined();
+    expect(await bench.store.listEvents()).toEqual([]);
+  });
+});
+
+describe("given a verification a previous process left half done", () => {
+  it("then the item is checked again instead of spinning forever", async () => {
+    const bench = createBench([verdict("verified", "503 confirmed.")]);
+    const item = await bench.claim();
+    await bench.store.updateItem(item.id, { verification: "verifying" });
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toMatchObject({ claims: 1, verified: 1 });
+    expect(bench.requests).toHaveLength(1);
+    expect(bench.warnings.join("\n")).toContain("left unfinished");
+    expect((await bench.store.getItem(item.id))?.verification).toBe("verified");
+  });
+});
+
+describe("given a verifier thread that fails", () => {
+  it("then the item goes back to unverified and the next pass tries once more", async () => {
+    const bench = createBench([
+      new Error("provider overloaded"),
+      verdict("verified", "503 confirmed."),
+    ]);
+    const item = await bench.claim();
+
+    const first = await bench.verifier.verifyPending();
+    expect(first).toMatchObject({ failed: 1 });
+    expect(bench.warnings.join("\n")).toContain("provider overloaded");
+    expect((await bench.store.getItem(item.id))?.verification).toBe(
+      "unverified",
+    );
+
+    const second = await bench.verifier.verifyPending();
+    expect(second).toMatchObject({ verified: 1 });
+    expect(bench.requests).toHaveLength(2);
+    expect((await bench.store.getItem(item.id))?.verification).toBe("verified");
+  });
+
+  it("then a verifier that keeps failing is not spawned over and over", async () => {
+    const bench = createBench([new Error("timed out"), new Error("timed out")], {
+      maxAttempts: 2,
+    });
+    await bench.claim();
+
+    await bench.verifier.verifyPending();
+    await bench.verifier.verifyPending();
+    const third = await bench.verifier.verifyPending();
+
+    expect(third).toMatchObject({ failed: 0, skipped: 1 });
+    expect(bench.requests).toHaveLength(2);
+  });
+});
+
+describe("given several claims to check at once", () => {
+  it("then each one is checked and settled on its own", async () => {
+    const bench = createBench(
+      [
+        verdict("verified", "503 confirmed."),
+        verdict("refuted", "It answers 200 OK now."),
+        verdict("inconclusive", "The host is private."),
+      ],
+      { concurrency: 2 },
+    );
+    const confirmed = await bench.claim({ text: "One." });
+    const refuted = await bench.claim({ text: "Two." });
+    const unclear = await bench.claim({ text: "Three." });
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toMatchObject({
+      claims: 3,
+      verified: 1,
+      dismissed: 2,
+      failed: 0,
+    });
+    expect((await bench.store.getItem(confirmed.id))?.verification).toBe(
+      "verified",
+    );
+    expect((await bench.store.getItem(refuted.id))?.status).toBe("closed");
+    expect((await bench.store.getItem(unclear.id))?.status).toBe("closed");
+  });
+});
