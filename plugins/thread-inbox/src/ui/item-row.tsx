@@ -91,6 +91,14 @@ export function ItemRow({
               {evidence}
             </p>
           )}
+          {item.kind === "pr" && item.detail !== undefined ? (
+            <p
+              data-pr-state
+              className="mt-1 text-2xs leading-4 text-subtle-foreground"
+            >
+              {item.detail}
+            </p>
+          ) : null}
           <ItemAnswers item={item} actions={answers} />
           {item.kind === "find" ? (
             <ItemFiling item={item} actions={filing} />
