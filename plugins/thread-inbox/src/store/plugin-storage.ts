@@ -66,6 +66,7 @@ export const MIGRATIONS: readonly string[] = [
     reason TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS changelog_thread ON changelog (thread_id, seq)`,
+  `ALTER TABLE items ADD COLUMN verification_evidence TEXT`,
 ];
 
 interface ItemRow {
@@ -78,6 +79,7 @@ interface ItemRow {
   blocking: number;
   premise: string | null;
   verification: string;
+  verification_evidence: string | null;
   status: string;
   created_at: string;
   updated_at: string;
@@ -106,6 +108,7 @@ const ITEM_COLUMN_NAMES = [
   "blocking",
   "premise",
   "verification",
+  "verification_evidence",
   "status",
   "created_at",
   "updated_at",
@@ -135,6 +138,7 @@ function rowToItem(row: ItemRow): Item {
     blocking: row.blocking !== 0,
     premise: row.premise ?? undefined,
     verification: row.verification,
+    verificationEvidence: row.verification_evidence ?? undefined,
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -155,6 +159,7 @@ function itemParams(item: Item): unknown[] {
     item.blocking ? 1 : 0,
     item.premise ?? null,
     item.verification,
+    item.verificationEvidence ?? null,
     item.status,
     item.createdAt,
     item.updatedAt,

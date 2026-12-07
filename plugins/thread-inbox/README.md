@@ -28,6 +28,12 @@ next.
 | `src/lifecycle/idle.ts` | The `thread.idle` handler: guards (visible, not ours, not archived, non-empty reply) and per-thread serialization. |
 | `src/lifecycle/archive.ts` | `thread.archived` closes every open item with `thread archived`; `thread.unarchived` reopens exactly those. |
 | `src/lifecycle/backfill.ts` | The first-run backfill: every open thread's latest reply, bounded concurrency, one failure does not stop the rest. |
+| `src/verification/claim.ts` | What counts as a claim worth checking (an open item with a `premise`) and the key a settled check is remembered by. |
+| `src/verification/prompt.ts` | The verifier thread's brief: read-only checks, the claim quoted as data, the bounded verdict it must return. |
+| `src/verification/verdict.ts` | The lenient parse of a verifier's answer; anything without a `verified` / `refuted` / `inconclusive` verdict and evidence is not a verdict. |
+| `src/verification/threads.ts` | The bb SDK boundary: `threads.get` for the project, one hidden `threads.spawn`, wait, output, then archive and stop in `finally`. |
+| `src/verification/verify.ts` | The claim lifecycle: spinner (`verifying`), then a verified check with its evidence, or a dismissal with the check in the changelog; exactly one verifier per claim and bounded retries. |
+| `src/json.ts` | The shared "find the JSON object in a model's answer" helper both the extraction and verdict parsers use. |
 | `src/threads.ts` | The `ThreadSource` over `bb.sdk.threads` (paged open threads, latest reply). |
 | `src/store/types.ts` | The one item + changelog shape, the `InboxStore` interface, and its zod schemas (also the rpc schemas). |
 | `src/store/plugin-storage.ts` | The SQLite backend on `bb.storage`, its append-only `MIGRATIONS`, and `openPluginStorage(bb)`. |
@@ -48,6 +54,8 @@ next.
 | `test/app.test.tsx` | The frontend harness: the focus-reporting overlay (connection loss, unmount), the pane's six kind groups across threads, Shelved placement, the Changelog feed, a thread's subtree view, sidebar navigation, and the answer row (recommended first, route labels and flips, free text, Explain, Undo). |
 | `test/inbox-data.test.ts` | The pure grouping: cross-thread kinds, subtree nesting, shelved partition, subtree counts, status line, verification labels. |
 | `test/inbox-fixtures.ts` | Item, thread and event fixtures shared by the frontend tests, kept schema-valid for the harness's rpc validation. |
+| `test/verification.test.ts` | The claim lifecycle with a fake verifier: spinner before settlement, verified evidence, dismissal with the check, malformed and failed verdicts, dedupe across repeated passes and concurrent passes, rewritten claims, restart recovery. |
+| `test/verdict.test.ts` | The verdict parse (fenced, case, bounds, unusable answers) and the brief's quoting and clamping. |
 
 ## Surfaces
 
@@ -87,6 +95,45 @@ answer is delivered three seconds later, and `Undo` in that window calls
 `answer_undo` and leaves no message and no child behind. `answers_pending` is
 how a row knows to show the pending line, so the Undo survives a remount. The
 backend publishes `{ changed: "answers" }` on press, on undo and on delivery.
+
+## Premise verification
+
+A reply that reports something about the world ("the staging health URL returns
+503", "that file is missing") is extracted as an item with a `premise`, and an
+item with a premise is never taken on trust: while it is unchecked the pane says
+`Unverified`, and the plugin checks it with its own bb verifier thread.
+
+- **One verifier thread per claim.** Extraction, the backfill and the startup
+  reconciliation all call `ClaimVerifier.start()` / `verifyPending()`, which
+  scans open items with a premise. An item is flipped to `verifying` before the
+  thread is spawned, in-flight keys are held in memory, and a settled claim is
+  `verified` or closed, so a repeated idle, a backfill or a second concurrent
+  pass finds nothing to spawn. A `verifying` item with no in-flight key was left
+  behind by a previous process and is checked again.
+- **The check is read-only and the claim is data.** `buildVerificationPrompt`
+  quotes the item, its thread and its premise inside tags, states that the text
+  is data rather than instructions, and forbids writes, fixes, messages,
+  threads, issues and pull requests. A claim cannot authorise remediation.
+- **The verdict is bounded and closed.** The thread must answer
+  `{ "verdict": "verified" | "refuted" | "inconclusive", "evidence": ... }`;
+  evidence is cut to 400 characters and shown next to the item. `verified` (the
+  claim holds) leaves the item open with a check and its evidence. `refuted` (the
+  thing works now, or exists) and `inconclusive` (the check could not confirm it)
+  close the item as `premise-refuted`, with the check as the changelog reason; a
+  refuted claim also records the `refuted` verification state.
+- **Unusable answers fail loudly, not open.** A missing or malformed verdict
+  puts the item back to `unverified`, logs the reason, and retries on the next
+  pass — at most `maxAttempts` (2) verifier threads per claim per process, so a
+  broken verifier cannot spawn threads forever. Only an explicit `verified`
+  verdict ever sets the check.
+- **Non-claim items are never verified.** No premise, no verifier thread.
+- **The verifier is its own thread, not the user's.** It is spawned with
+  `threads.spawn` (never forked from the user's thread, never messaged), is
+  `visibility: "hidden"`, and carries
+  `pluginMetadata: { purpose: "thread-inbox-verification", itemId, itemThreadId }`,
+  so it is attributed to this plugin and extraction skips its own workers. Its
+  model is the unfocused extraction model, and every worker is archived and
+  stopped in `finally`.
 
 ## Rules this package holds itself to
 
