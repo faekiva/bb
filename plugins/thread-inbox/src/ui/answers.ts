@@ -33,19 +33,10 @@ export function recommendedRoute(routes: readonly AnswerRoute[]): AnswerRoute {
   return routes[0] ?? "thread";
 }
 
-export function explainsAnything(item: InboxItem): boolean {
-  return (
-    item.detail !== undefined ||
-    item.premise !== undefined ||
-    item.answers.length > 0
-  );
-}
-
 export function explanationFor(
   item: InboxItem,
   routes: readonly AnswerRoute[],
-): Explanation | null {
-  if (!explainsAnything(item)) return null;
+): Explanation {
   return {
     detail: item.detail ?? null,
     premise: item.premise ?? null,
