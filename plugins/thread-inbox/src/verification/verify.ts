@@ -23,6 +23,7 @@ export interface ClaimVerifierDeps {
   log: VerificationLogger;
   changed?: () => void;
   pushes?: VerifiedPushes;
+  shelved?: () => Promise<ReadonlySet<string>>;
   maxAttempts?: number;
   concurrency?: number;
 }
@@ -52,6 +53,18 @@ export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
     deps.changed?.();
   };
 
+  const parked = async (threadId: string): Promise<boolean> => {
+    if (deps.shelved === undefined) return false;
+    try {
+      return (await deps.shelved()).has(threadId);
+    } catch (error: unknown) {
+      deps.log.warn(
+        `premise checks could not read which threads are shelved: ${errorMessage(error)}`,
+      );
+      return false;
+    }
+  };
+
   const stillClaims = async (item: Item): Promise<boolean> => {
     const current = await deps.store.getItem(item.id);
     if (current === undefined || current.status !== "open") return false;
@@ -63,6 +76,15 @@ export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
     verdict: ClaimVerdict,
   ): Promise<ClaimCheckOutcome> => {
     if (!(await stillClaims(item))) return "skipped";
+    if (await parked(item.threadId)) {
+      await deps.store
+        .updateItem(item.id, { verification: "unverified" })
+        .catch(() => undefined);
+      deps.log.warn(
+        `premise check for ${item.id} in ${item.threadId} settled while the thread was shelved; leaving it unsettled`,
+      );
+      return "skipped";
+    }
     if (verdict.verdict === "verified") {
       const settled = await deps.store.updateItem(item.id, {
         verification: "verified",
@@ -150,7 +172,10 @@ export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
     };
     await deps.pushes?.flush();
     const open = await deps.store.listItems({ status: "open" });
-    const claims = open.filter(isClaimItem);
+    const shelved = deps.shelved === undefined ? null : await deps.shelved().catch(() => null);
+    const claims = open
+      .filter(isClaimItem)
+      .filter((item) => shelved === null || !shelved.has(item.threadId));
     report.claims = claims.length;
 
     const queue = [...claims];

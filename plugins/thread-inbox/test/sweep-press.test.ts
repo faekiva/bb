@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createThreadPress, nudgeMessage } from "../src/sweep/press.js";
 import type { ShelfState, ShelvedThread } from "../src/sweep/shelf.js";
-import { shelfAsk } from "../src/sweep/shelf.js";
+import { localDay, shelfAsk } from "../src/sweep/shelf.js";
 import type { LiveThreads, SweepThread } from "../src/sweep/threads.js";
 import {
   EMPTY_SWEEP_STATE,
@@ -76,17 +76,24 @@ function live(worldState: World): LiveThreads {
 function fakeShelf(initiallyShelved: readonly ShelvedThread[] = []): {
   shelf: Pick<
     ShelfState,
-    "shelved" | "recordShelved" | "recordUnshelved" | "forgetResurfacing"
+    | "shelved"
+    | "recordShelved"
+    | "recordUnshelved"
+    | "keepShelved"
+    | "forgetResurfacing"
   >;
   events: string[];
   forgotten: string[];
+  kept: { threadId: string; day: string }[];
 } {
   const shelved = new Map(initiallyShelved.map((entry) => [entry.threadId, entry]));
   const events: string[] = [];
   const forgotten: string[] = [];
+  const kept: { threadId: string; day: string }[] = [];
   return {
     events,
     forgotten,
+    kept,
     shelf: {
       async shelved() {
         return shelved;
@@ -108,6 +115,10 @@ function fakeShelf(initiallyShelved: readonly ShelvedThread[] = []): {
         return true;
       },
       async forgetResurfacing(threadId) {
+        forgotten.push(threadId);
+      },
+      async keepShelved(threadId, day) {
+        kept.push({ threadId, day });
         forgotten.push(threadId);
       },
     },
@@ -233,7 +244,7 @@ describe("given the shelf", () => {
     expect(shelf.events).toEqual(["shelved:thr-1", "unshelved:thr-1"]);
   });
 
-  it("then Keep shelved only drops the question and only for a shelved thread", async () => {
+  it("then Keep shelved keeps today's marker so it is asked once that Tuesday", async () => {
     const worldState = world([PARENT]);
     const shelf = fakeShelf([
       { threadId: "thr-1", title: "Ship the migration", shelvedAt: SWEEP_START },
@@ -242,6 +253,9 @@ describe("given the shelf", () => {
 
     await threadPress.press({ threadId: "thr-1", action: "keep-shelved" });
     expect(shelf.forgotten).toEqual(["thr-1"]);
+    expect(shelf.kept).toEqual([
+      { threadId: "thr-1", day: localDay(new Date()) },
+    ]);
     expect(shelf.events).toEqual([]);
 
     const notShelved = fakeShelf();
@@ -249,6 +263,31 @@ describe("given the shelf", () => {
     await expect(
       other.press({ threadId: "thr-1", action: "keep-shelved" }),
     ).rejects.toMatchObject({ code: "not-shelved" });
+  });
+
+  it("then Unshelve starts the premise checks the shelf had parked", async () => {
+    const worldState = world([PARENT]);
+    const shelf = fakeShelf([
+      { threadId: "thr-1", title: "Ship the migration", shelvedAt: SWEEP_START },
+    ]);
+    let resumed = 0;
+    const store = createMemoryStore({ newId: () => "item-created" });
+    const threadPress = createThreadPress({
+      store,
+      threads: live(worldState),
+      shelf: shelf.shelf,
+      onUnshelved: () => {
+        resumed += 1;
+      },
+    });
+
+    await threadPress.press({ threadId: "thr-1", action: "unshelve" });
+    expect(resumed).toBe(1);
+
+    await expect(
+      threadPress.press({ threadId: "thr-1", action: "unshelve" }),
+    ).resolves.toMatchObject({ unshelved: false });
+    expect(resumed).toBe(1);
   });
 });
 

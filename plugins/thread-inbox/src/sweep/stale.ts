@@ -81,6 +81,7 @@ export function staleCandidates(
   return items.filter((item) => {
     if (item.status !== "open") return false;
     if (item.kind === "status") return false;
+    if (item.kind === "pr") return false;
     if (item.verification === "verifying") return false;
     const opened = Date.parse(item.createdAt);
     if (Number.isNaN(opened)) return false;
@@ -119,6 +120,12 @@ export async function closeStaleThreadItems(
   for (const verdict of verdicts) {
     const item = byId.get(verdict.itemId);
     if (item === undefined) continue;
+    if (item.kind === "pr") {
+      deps.log?.warn(
+        `thread-inbox kept the pull request ${item.id} on ${item.threadId}: its own state decides when it closes`,
+      );
+      continue;
+    }
     if (item.kind === "offer" && verdict.how !== "resolved-elsewhere") {
       deps.log?.warn(
         `thread-inbox kept the offer ${item.id} on ${item.threadId}: nothing shows it done`,
