@@ -49,5 +49,17 @@ export type PrActionOutput = StandardSchemaV1InferOutput<
   (typeof inboxRpcContract)["pr_action"]["output"]
 >;
 
+export type SweepStateResult = StandardSchemaV1InferOutput<
+  (typeof inboxRpcContract)["sweep_state"]["output"]
+>;
+export type HeldThread = SweepStateResult["held"][number];
+export type ShelfResurfacing = SweepStateResult["resurfacing"][number];
+export type ShelfAskAction = ShelfResurfacing["ask"]["actions"][number];
+export type ThreadPressAction = ShelfAskAction["action"];
+
+export type ThreadPressResult = StandardSchemaV1InferOutput<
+  (typeof inboxRpcContract)["thread_press"]["output"]
+>;
+
 export type ItemKind = InboxItem["kind"];
 export type VerificationState = InboxItem["verification"];

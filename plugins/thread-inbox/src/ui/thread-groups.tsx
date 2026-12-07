@@ -1,12 +1,15 @@
 import { ItemRow } from "./item-row.js";
 import { type ThreadItems, statusLine } from "./inbox-data.js";
+import { PressButton } from "./press-button.js";
 import type { AnswerActions } from "./use-answers.js";
 import type { FilingActions } from "./use-filing.js";
+import type { ThreadActions } from "./use-press.js";
 
 export interface ThreadGroupsProps {
   nodes: readonly ThreadItems[];
   answers: AnswerActions;
   filing: FilingActions;
+  actions?: ThreadActions;
   onOpenThread: (threadId: string) => void;
   onOpenThreadInbox: (threadId: string) => void;
 }
@@ -15,6 +18,7 @@ export function ThreadGroups({
   nodes,
   answers,
   filing,
+  actions,
   onOpenThread,
   onOpenThreadInbox,
 }: ThreadGroupsProps) {
@@ -26,6 +30,7 @@ export function ThreadGroups({
           node={node}
           answers={answers}
           filing={filing}
+          {...(actions === undefined ? {} : { actions })}
           onOpenThread={onOpenThread}
           onOpenThreadInbox={onOpenThreadInbox}
         />
@@ -42,10 +47,12 @@ function ThreadGroup({
   node,
   answers,
   filing,
+  actions,
   onOpenThread,
   onOpenThreadInbox,
 }: ThreadGroupProps) {
   const status = statusLine(node.items);
+  const offers = node.items.some((item) => item.kind === "offer");
   return (
     <li data-thread-group={node.thread.id} className="space-y-2">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -68,6 +75,15 @@ function ThreadGroup({
             {status}
           </span>
         )}
+        {offers && actions !== undefined ? (
+          <PressButton
+            threadId={node.thread.id}
+            action="nudge"
+            label="Nudge"
+            hint="Send this thread one message asking it to pick the offer back up."
+            actions={actions}
+          />
+        ) : null}
       </div>
       {node.items.length === 0 ? null : (
         <ul className="space-y-1.5">
@@ -90,6 +106,7 @@ function ThreadGroup({
             nodes={node.children}
             answers={answers}
             filing={filing}
+            {...(actions === undefined ? {} : { actions })}
             onOpenThread={onOpenThread}
             onOpenThreadInbox={onOpenThreadInbox}
           />
