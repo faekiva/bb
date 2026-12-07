@@ -1,0 +1,211 @@
+import type { FocusSignal } from "../focus.js";
+import type { ModelClient } from "../model/client.js";
+import type { ExtractionModels } from "../settings.js";
+import type {
+  InboxStore,
+  Item,
+  ItemKind,
+  ItemPatch,
+  NewItem,
+} from "../store/types.js";
+import { buildExtractionPrompt } from "./prompt.js";
+import { type ExtractedItem, parseExtractionOutput } from "./schema.js";
+
+export interface ExtractionLogger {
+  warn(message: string): void;
+}
+
+export interface ExtractionDeps {
+  store: InboxStore;
+  model: ModelClient;
+  focus: FocusSignal;
+  models: () => Promise<ExtractionModels>;
+  log?: ExtractionLogger;
+  now?: () => Date;
+}
+
+export interface ExtractionTarget {
+  id: string;
+  projectId: string;
+  title?: string | null;
+}
+
+export interface ExtractionOutcome {
+  threadId: string;
+  ran: boolean;
+  model: string | undefined;
+  created: number;
+  updated: number;
+  closed: number;
+  carriedOver: number;
+  dropped: number;
+}
+
+const BLOCKING_KINDS: ReadonlySet<ItemKind> = new Set(["ask", "your-task"]);
+
+export async function extractThreadItems(
+  deps: ExtractionDeps,
+  target: ExtractionTarget,
+  reply: string,
+): Promise<ExtractionOutcome> {
+  const outcome: ExtractionOutcome = {
+    threadId: target.id,
+    ran: false,
+    model: undefined,
+    created: 0,
+    updated: 0,
+    closed: 0,
+    carriedOver: 0,
+    dropped: 0,
+  };
+
+  const text = reply.trim();
+  if (text === "") return outcome;
+
+  const openItems = await deps.store.listItems({ threadId: target.id });
+  const models = await deps.models();
+  const model = deps.focus.isFocused(target.id)
+    ? models.focused
+    : models.unfocused;
+  outcome.model = model;
+
+  const raw = await deps.model.complete({
+    model,
+    projectId: target.projectId,
+    prompt: buildExtractionPrompt({
+      thread: { id: target.id, title: target.title ?? null },
+      reply: text,
+      openItems,
+    }),
+  });
+
+  const parsed = parseExtractionOutput(raw);
+  if (parsed === undefined) {
+    deps.log?.warn(
+      `extraction for ${target.id}: the model returned no usable JSON; nothing changed`,
+    );
+    return outcome;
+  }
+
+  outcome.dropped = parsed.dropped;
+  if (parsed.dropped > 0) {
+    deps.log?.warn(
+      `extraction for ${target.id}: dropped ${parsed.dropped} unusable entries`,
+    );
+  }
+
+  const at = (deps.now ?? (() => new Date()))().toISOString();
+  const openById = new Map(openItems.map((item) => [item.id, item]));
+  const closedNow = new Set<string>();
+  const touched = new Set<string>();
+
+  for (const closure of parsed.closed) {
+    const item = openById.get(closure.id);
+    if (item === undefined || closedNow.has(item.id)) continue;
+    await deps.store.closeItem(item.id, {
+      how: closure.how,
+      ...(closure.evidence === undefined ? {} : { evidence: closure.evidence }),
+    });
+    closedNow.add(item.id);
+    outcome.closed += 1;
+  }
+
+  const statusIds = new Set<string>();
+
+  for (const entry of singleStatus(parsed.items)) {
+    const rewritten = resolveTarget(entry, openItems, openById, closedNow);
+    if (rewritten === undefined) {
+      const created = await deps.store.createItem(toNewItem(target.id, entry));
+      outcome.created += 1;
+      if (created.kind === "status") statusIds.add(created.id);
+      continue;
+    }
+    if (touched.has(rewritten.id)) continue;
+    await deps.store.updateItem(rewritten.id, patchFor(entry, rewritten, at));
+    touched.add(rewritten.id);
+    outcome.updated += 1;
+    if (rewritten.kind === "status") statusIds.add(rewritten.id);
+  }
+
+  if (statusIds.size > 0) {
+    const statuses = await deps.store.listItems({
+      threadId: target.id,
+      kinds: ["status"],
+    });
+    for (const item of statuses) {
+      if (statusIds.has(item.id) || closedNow.has(item.id)) continue;
+      await deps.store.closeItem(item.id, {
+        how: "handled",
+        evidence: "superseded by a newer status line",
+      });
+      closedNow.add(item.id);
+      outcome.closed += 1;
+    }
+  }
+
+  for (const item of openItems) {
+    if (closedNow.has(item.id) || touched.has(item.id)) continue;
+    await deps.store.updateItem(item.id, { lastSeenAt: at });
+    outcome.carriedOver += 1;
+  }
+
+  outcome.ran = true;
+  return outcome;
+}
+
+function singleStatus(items: ExtractedItem[]): ExtractedItem[] {
+  let last = -1;
+  items.forEach((item, index) => {
+    if (item.kind === "status") last = index;
+  });
+  return items.filter((item, index) => item.kind !== "status" || index === last);
+}
+
+function resolveTarget(
+  entry: ExtractedItem,
+  openItems: Item[],
+  openById: Map<string, Item>,
+  closedNow: ReadonlySet<string>,
+): Item | undefined {
+  if (entry.id !== undefined && !closedNow.has(entry.id)) {
+    const byId = openById.get(entry.id);
+    if (byId !== undefined && byId.kind === entry.kind) return byId;
+  }
+  const text = normalize(entry.text);
+  return openItems.find(
+    (candidate) =>
+      !closedNow.has(candidate.id) &&
+      candidate.kind === entry.kind &&
+      normalize(candidate.text) === text,
+  );
+}
+
+function toNewItem(threadId: string, entry: ExtractedItem): NewItem {
+  return {
+    threadId,
+    kind: entry.kind,
+    text: entry.text,
+    answers: entry.answers,
+    blocking: entry.blocking === true && BLOCKING_KINDS.has(entry.kind),
+    ...(entry.detail === undefined ? {} : { detail: entry.detail }),
+    ...(entry.premise === undefined ? {} : { premise: entry.premise }),
+  };
+}
+
+function patchFor(entry: ExtractedItem, existing: Item, at: string): ItemPatch {
+  const patch: ItemPatch = { text: entry.text, lastSeenAt: at };
+  if (entry.answers.length > 0) patch.answers = entry.answers;
+  if (entry.blocking !== undefined) {
+    patch.blocking = entry.blocking && BLOCKING_KINDS.has(entry.kind);
+  }
+  if (entry.detail !== undefined) patch.detail = entry.detail;
+  if (entry.premise !== undefined) patch.premise = entry.premise;
+  if (entry.premise !== undefined && entry.premise !== existing.premise) {
+    patch.verification = "unverified";
+  }
+  return patch;
+}
+
+function normalize(text: string): string {
+  return text.trim().replace(/\s+/gu, " ").toLowerCase();
+}
