@@ -19,6 +19,7 @@ const THREADS: BackfillThread[] = [
 
 function setup(model: ModelClient) {
   const bench = createTestStore();
+  const verification = { starts: 0, start() { this.starts += 1; } };
   const extraction: ExtractionDeps = {
     store: bench.store,
     model,
@@ -26,7 +27,7 @@ function setup(model: ModelClient) {
     models: async () => ({ focused: "test/focused", unfocused: "test/unfocused" }),
     now: bench.now,
   };
-  return { ...bench, extraction };
+  return { ...bench, extraction, verification };
 }
 
 const threadOfPrompt = (prompt: string): string =>
@@ -56,6 +57,7 @@ describe("given open threads that predate the plugin", () => {
     const backfill = createBackfill({
       source,
       extraction: bench.extraction,
+      verification: bench.verification,
       log: { warn() {}, info() {} },
     });
 
@@ -78,6 +80,7 @@ describe("given open threads that predate the plugin", () => {
     ]);
     expect(model.prompts).toHaveLength(2);
     expect(model.prompts.join("\n")).toContain("final reply for thr-1");
+    expect(bench.verification.starts).toBe(1);
   });
 
   it("then one thread's failure does not stop the rest", async () => {
