@@ -942,3 +942,259 @@ describe("given a reply that reports a problem with the world", () => {
     expect(verifierSpawns(host.harness)).toHaveLength(1);
   });
 });
+
+const BLOCKING_ASK_REPLY = modelJson({
+  items: [
+    {
+      kind: "ask",
+      text: "Which database should the migration use?",
+      blocking: true,
+    },
+    { kind: "status", text: "Waiting on the database choice." },
+  ],
+});
+
+const CLAIM_BLOCKING_ASK_REPLY = modelJson({
+  items: [
+    {
+      kind: "ask",
+      text: "I can't continue the migration until the staging health URL is back.",
+      blocking: true,
+      premise: "the staging health URL is broken",
+    },
+    { kind: "status", text: "Blocked on the staging health URL." },
+  ],
+});
+
+const CLAIM_BLOCKING_ASK_TEXT =
+  "I can't continue the migration until the staging health URL is back.";
+
+interface PushInput {
+  title?: string;
+  body?: string;
+  threadId?: string;
+}
+
+describe("given a blocking item that a reply rests on the world for", () => {
+  const hosts: ReturnType<typeof createFakePluginHost>[] = [];
+
+  const load = async (options: ClaimHostOptions = {}) => {
+    const modelReplies = [...(options.modelReplies ?? [])];
+    const verifierReplies = [...(options.verifierReplies ?? [])];
+    const pushes: PushInput[] = [];
+    let verifiers = 0;
+    let release: (() => void) | undefined;
+    let gate: Promise<void> | undefined;
+
+    const host = createFakePluginHost({
+      pluginId: "thread-inbox",
+      sdk: {
+        plugins: {
+          callRpc: async (args: unknown) => {
+            pushes.push((args as { input?: PushInput }).input ?? {});
+            return { ok: true, channels: ["mobile"] };
+          },
+        },
+        threads: {
+          get: async ({ threadId }: { threadId: string }) =>
+            makeThreadResponse({
+              id: threadId,
+              projectId: "proj-1",
+              title: threadId === "thr-1" ? "Migrate the store" : null,
+            }),
+          spawn: async (args: { pluginMetadata?: { purpose?: string } }) => ({
+            id:
+              args.pluginMetadata?.purpose === "thread-inbox-verification"
+                ? `thr-verify-${++verifiers}`
+                : "thr-worker-1",
+          }),
+          wait: async ({ threadId }: { threadId: string }) => ({
+            matched: true,
+            target: { kind: "status" },
+            thread: makeThreadResponse({ id: threadId, status: "idle" }),
+            threadId,
+          }),
+          output: async ({ threadId }: { threadId: string }) => {
+            if (threadId.startsWith("thr-verify")) {
+              if (gate !== undefined) await gate;
+              return { output: verifierReplies.shift() ?? null };
+            }
+            if (threadId.startsWith("thr-worker")) {
+              return { output: modelReplies.shift() ?? null };
+            }
+            return { output: options.replies?.[threadId] ?? null };
+          },
+          archive: async () => ({}),
+          stop: async () => ({}),
+          list: async () => options.listed ?? [],
+        },
+      },
+    });
+    hosts.push(host);
+    await plugin(host.bb);
+    const store = createPluginStorageStore({
+      db: host.bb.storage.database() as unknown as PluginDatabase,
+    });
+    return {
+      ...host,
+      store,
+      pushes,
+      holdVerifier() {
+        gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      },
+      releaseVerifier() {
+        release?.();
+      },
+    };
+  };
+
+  afterEach(async () => {
+    for (const host of hosts.splice(0)) await host.harness.lifecycle.dispose();
+  });
+
+  const idle = async (
+    harness: ReturnType<typeof createFakePluginHost>["harness"],
+    text: string,
+  ) => {
+    await harness.behavior.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({
+        id: "thr-1",
+        projectId: "proj-1",
+        title: "Migrate the store",
+        status: "idle",
+      }),
+      lastAssistantText: text,
+    });
+  };
+
+  const verifierChecks = (
+    harness: ReturnType<typeof createFakePluginHost>["harness"],
+  ) =>
+    harness.inspection.sdk
+      .callsTo("threads.spawn")
+      .map(([args]) => args as Record<string, unknown>)
+      .filter(
+        (args) =>
+          (args["pluginMetadata"] as { purpose?: string } | undefined)
+            ?.purpose === "thread-inbox-verification",
+      );
+
+  it("then a blocker with no claim behind it is pushed as the thread goes idle", async () => {
+    const host = await load({ modelReplies: [BLOCKING_ASK_REPLY] });
+
+    await idle(host.harness, "Which database should the migration use?");
+
+    await vi.waitFor(() => {
+      expect(host.pushes).toHaveLength(1);
+    });
+    expect(host.pushes[0]).toEqual({
+      title: "Blocked: Migrate the store",
+      body: "Which database should the migration use?",
+      threadId: "thr-1",
+    });
+    expect(verifierChecks(host.harness)).toEqual([]);
+    expect(host.harness.inspection.sdk.callsTo("threads.get")).toEqual([]);
+  });
+
+  it("then nothing is pushed while its claim is unchecked, one push lands when the claim verifies, and a second idle adds none", async () => {
+    const host = await load({
+      modelReplies: [CLAIM_BLOCKING_ASK_REPLY, CLAIM_BLOCKING_ASK_REPLY],
+      verifierReplies: [
+        verdictJson("verified", "Loaded https://example.test/health: 503."),
+      ],
+    });
+    host.holdVerifier();
+
+    await idle(host.harness, CLAIM_BLOCKING_ASK_TEXT);
+
+    const checking = await vi.waitFor(async () => {
+      const open = itemsOf(
+        await host.harness.behavior.callRpc("items_list", {}),
+      );
+      const ask = open.find((item) => item.kind === "ask");
+      expect(ask?.notifyPending).toBe(true);
+      return ask as Item;
+    });
+    expect(checking.verification).toBe("verifying");
+    expect(verifierChecks(host.harness)).toHaveLength(1);
+    expect(host.pushes).toEqual([]);
+
+    host.releaseVerifier();
+
+    await vi.waitFor(async () => {
+      expect(host.pushes).toHaveLength(1);
+    });
+    expect(host.pushes[0]).toEqual({
+      title: "Blocked: Migrate the store",
+      body: CLAIM_BLOCKING_ASK_TEXT,
+      threadId: "thr-1",
+    });
+    expect(await host.store.getItem(checking.id)).toMatchObject({
+      verification: "verified",
+      notifyPending: false,
+    });
+
+    await idle(host.harness, CLAIM_BLOCKING_ASK_TEXT);
+    await host.harness.behavior.runService("verification").done;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(host.pushes).toHaveLength(1);
+    expect(verifierChecks(host.harness)).toHaveLength(1);
+  });
+
+  it("then a claim the verifier refutes pushes nothing and dismisses its item", async () => {
+    const host = await load({
+      modelReplies: [CLAIM_BLOCKING_ASK_REPLY],
+      verifierReplies: [
+        verdictJson("refuted", "The URL answered 200 OK from this host."),
+      ],
+    });
+
+    await idle(host.harness, CLAIM_BLOCKING_ASK_TEXT);
+
+    const dismissed = await vi.waitFor(async () => {
+      const all = itemsOf(
+        await host.harness.behavior.callRpc("items_list", { status: "all" }),
+      );
+      const ask = all.find((item) => item.kind === "ask");
+      expect(ask?.status).toBe("closed");
+      return ask as Item;
+    });
+
+    expect(dismissed.closure).toMatchObject({ how: "premise-refuted" });
+    expect(host.pushes).toEqual([]);
+  });
+
+  it("then an install backfill checks its claims and pushes none of them", async () => {
+    const host = await load({
+      modelReplies: [CLAIM_BLOCKING_ASK_REPLY, CLAIM_BLOCKING_ASK_REPLY],
+      listed: [
+        makeThreadResponse({
+          id: "thr-1",
+          projectId: "proj-1",
+          title: "Migrate the store",
+        }),
+      ],
+      replies: { "thr-1": CLAIM_BLOCKING_ASK_TEXT },
+      verifierReplies: [
+        verdictJson("verified", "503 confirmed."),
+      ],
+    });
+
+    await host.harness.behavior.runService("backfill").done;
+
+    const checked = await vi.waitFor(async () => {
+      const open = itemsOf(
+        await host.harness.behavior.callRpc("items_list", {}),
+      );
+      const ask = open.find((item) => item.kind === "ask");
+      expect(ask?.verification).toBe("verified");
+      return ask as Item;
+    });
+
+    expect(checked.notifyPending).toBe(false);
+    expect(host.pushes).toEqual([]);
+  });
+});

@@ -21,6 +21,7 @@ function item(
     answers: [],
     blocking: false,
     verification: "unverified",
+    notifyPending: false,
     status: "open",
     createdAt: AT,
     updatedAt: AT,

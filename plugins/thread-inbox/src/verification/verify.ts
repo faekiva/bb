@@ -1,4 +1,5 @@
 import { errorMessage } from "../errors.js";
+import type { VerifiedPushes } from "../notifications/verified.js";
 import type { InboxStore, Item } from "../store/types.js";
 import { claimKey, isClaimItem } from "./claim.js";
 import {
@@ -21,6 +22,7 @@ export interface ClaimVerifierDeps {
   threads: VerifierThreads;
   log: VerificationLogger;
   changed?: () => void;
+  pushes?: VerifiedPushes;
   maxAttempts?: number;
   concurrency?: number;
 }
@@ -62,10 +64,11 @@ export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
   ): Promise<ClaimCheckOutcome> => {
     if (!(await stillClaims(item))) return "skipped";
     if (verdict.verdict === "verified") {
-      await deps.store.updateItem(item.id, {
+      const settled = await deps.store.updateItem(item.id, {
         verification: "verified",
         verificationEvidence: verdict.evidence,
       });
+      await deps.pushes?.push(settled.id);
       return "verified";
     }
     if (verdict.verdict === "refuted") {
@@ -145,6 +148,7 @@ export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
       failed: 0,
       skipped: 0,
     };
+    await deps.pushes?.flush();
     const open = await deps.store.listItems({ status: "open" });
     const claims = open.filter(isClaimItem);
     report.claims = claims.length;
