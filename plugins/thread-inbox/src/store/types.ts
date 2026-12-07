@@ -58,12 +58,29 @@ export const itemClosureSchema = z.object({
 });
 export type ItemClosure = z.infer<typeof itemClosureSchema>;
 
+export const PULL_REQUEST_FORGES = ["forgejo", "github"] as const;
+export type PullRequestForge = (typeof PULL_REQUEST_FORGES)[number];
+export const pullRequestForgeSchema = z.enum(PULL_REQUEST_FORGES);
+
+export const pullRequestRefSchema = z.object({
+  forge: pullRequestForgeSchema,
+  host: z.string().min(1),
+  repo: z.string().min(1),
+  number: z.number().int().positive(),
+  url: z.string().min(1),
+  title: z.string().min(1),
+  branch: z.string().min(1),
+  baseBranch: z.string().min(1),
+});
+export type PullRequestRef = z.infer<typeof pullRequestRefSchema>;
+
 export const itemSchema = z.object({
   id: z.string().min(1),
   threadId: z.string().min(1),
   kind: itemKindSchema,
   text: z.string().min(1),
   detail: z.string().optional(),
+  pullRequest: pullRequestRefSchema.optional(),
   answers: z.array(suggestedAnswerSchema),
   blocking: z.boolean(),
   premise: z.string().optional(),
@@ -83,6 +100,7 @@ export const newItemSchema = z.object({
   kind: itemKindSchema,
   text: z.string().min(1),
   detail: z.string().optional(),
+  pullRequest: pullRequestRefSchema.optional(),
   answers: z.array(suggestedAnswerSchema).default([]),
   blocking: z.boolean().default(false),
   premise: z.string().optional(),
@@ -93,6 +111,7 @@ export const itemPatchSchema = z
   .object({
     text: z.string().min(1),
     detail: z.string(),
+    pullRequest: pullRequestRefSchema,
     answers: z.array(suggestedAnswerSchema),
     blocking: z.boolean(),
     premise: z.string(),
