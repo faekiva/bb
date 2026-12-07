@@ -873,3 +873,141 @@ describe("given the Tuesday question was pressed Keep shelved", () => {
     ).toEqual(["thr-shelved"]);
   });
 });
+
+describe("given a stale closure citing a commit the sweep never gathered", () => {
+  const specs: Spec[] = [
+    {
+      id: "thr-stale",
+      title: "Update the runbook",
+      environmentId: "env-stale",
+      workspace: { path: "/repo/stale", branch: "bb/stale" },
+    },
+  ];
+
+  async function withOldAsk(fixture: Fixture): Promise<string> {
+    vi.setSystemTime(new Date(at(-2)));
+    await statusItem(fixture, "thr-stale");
+    const ask = await fixture.store.createItem({
+      threadId: "thr-stale",
+      kind: "ask",
+      text: "Should the runbook be rewritten?",
+    });
+    vi.setSystemTime(new Date(START));
+    return ask.id;
+  }
+
+  it("then a fabricated commit closes nothing and the thread stays open", async () => {
+    let askId = "";
+    const fixture = await load(specs, (prompt) => {
+      if (prompt.includes("## Items that have been open more than a day")) {
+        return staleReply([
+          {
+            id: askId,
+            how: "moot",
+            evidence: "That no longer matters.",
+            source: "commit deadbeef",
+          },
+        ]);
+      }
+      return heldReply([
+        {
+          id: "thr-stale",
+          reason: "It is still waiting on an answer about the runbook.",
+        },
+      ]);
+    });
+    askId = await withOldAsk(fixture);
+
+    await fixture.runSweep();
+
+    const items = await fixture.items({ threadId: "thr-stale" });
+    const ask = items.find((item) => item.id === askId);
+    expect(ask?.status).toBe("open");
+    expect(ask?.closure).toBeUndefined();
+    expect(fixture.archived).toEqual([]);
+    expect(
+      (await fixture.sweepState()).held.map((held) => [held.threadId, held.code]),
+    ).toEqual([["thr-stale", "open-items"]]);
+    const stalePrompt = fixture.prompts.find((prompt) =>
+      prompt.includes("## Items that have been open more than a day"),
+    );
+    expect(stalePrompt).not.toContain("deadbeef");
+  });
+
+  it("then the same reply citing a commit it was given does close it", async () => {
+    let askId = "";
+    const fixture = await load(specs, (prompt) => {
+      if (prompt.includes("## Items that have been open more than a day")) {
+        return staleReply([
+          {
+            id: askId,
+            how: "resolved-elsewhere",
+            evidence: "The runbook rewrite landed on main.",
+            source: "commit abc1234",
+          },
+        ]);
+      }
+      return heldReply([]);
+    });
+    askId = await withOldAsk(fixture);
+
+    await fixture.runSweep();
+
+    const items = await fixture.items({ threadId: "thr-stale" });
+    const ask = items.find((item) => item.id === askId);
+    expect(ask?.status).toBe("closed");
+    expect(ask?.closure).toMatchObject({ how: "resolved-elsewhere" });
+    expect(ask?.closure?.evidence).toContain("commit abc1234");
+    expect(fixture.archived).toEqual(["thr-stale"]);
+  });
+
+  it("then a valid citation of each other kind closes it when the material holds it", async () => {
+    let askId = "";
+    const fixture = await load(specs, (prompt) => {
+      if (prompt.includes("## Items that have been open more than a day")) {
+        return staleReply([
+          {
+            id: askId,
+            how: "moot",
+            evidence: "The thing it concerned is gone.",
+            source: citations[citationIndex] ?? "",
+          },
+        ]);
+      }
+      return heldReply([]);
+    });
+    let citationIndex = 0;
+    const citations: string[] = [];
+    askId = await withOldAsk(fixture);
+    const otherEvent = await fixture.store.appendEvent({
+      kind: "item-closed",
+      threadId: "thr-other",
+      itemId: "item-other",
+      reason: "the runbook rewrite landed",
+    });
+    citations.push(
+      "checkout docs/runbook.md",
+      "checkout docs/gone.md",
+      "thread thr-docs",
+      `event ${String(otherEvent.seq)}`,
+    );
+
+    for (citationIndex = 0; citationIndex < citations.length; citationIndex += 1) {
+      vi.setSystemTime(new Date(at(-2)));
+      const ask = await fixture.store.createItem({
+        threadId: "thr-stale",
+        kind: "ask",
+        text: "Should the runbook be rewritten?",
+      });
+      vi.setSystemTime(new Date(START));
+      askId = ask.id;
+
+      await fixture.runSweep();
+
+      const settled = (await fixture.items({ threadId: "thr-stale" })).find(
+        (item) => item.id === ask.id,
+      );
+      expect(settled?.status, citations[citationIndex]).toBe("closed");
+    }
+  });
+});
