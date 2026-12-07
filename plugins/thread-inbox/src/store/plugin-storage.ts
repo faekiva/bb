@@ -69,6 +69,7 @@ export const MIGRATIONS: readonly string[] = [
   `ALTER TABLE items ADD COLUMN verification_evidence TEXT`,
   `ALTER TABLE items ADD COLUMN pull_request TEXT`,
   `ALTER TABLE items ADD COLUMN notify_pending INTEGER`,
+  `ALTER TABLE items ADD COLUMN picker TEXT`,
 ];
 
 interface ItemRow {
@@ -81,6 +82,7 @@ interface ItemRow {
   blocking: number;
   premise: string | null;
   pull_request: string | null;
+  picker: string | null;
   verification: string;
   verification_evidence: string | null;
   notify_pending: number | null;
@@ -112,6 +114,7 @@ const ITEM_COLUMN_NAMES = [
   "blocking",
   "premise",
   "pull_request",
+  "picker",
   "verification",
   "verification_evidence",
   "notify_pending",
@@ -145,6 +148,7 @@ function rowToItem(row: ItemRow): Item {
     premise: row.premise ?? undefined,
     pullRequest:
       row.pull_request === null ? undefined : JSON.parse(row.pull_request),
+    picker: row.picker === null ? undefined : JSON.parse(row.picker),
     verification: row.verification,
     verificationEvidence: row.verification_evidence ?? undefined,
     notifyPending:
@@ -169,6 +173,7 @@ function itemParams(item: Item): unknown[] {
     item.blocking ? 1 : 0,
     item.premise ?? null,
     item.pullRequest === undefined ? null : JSON.stringify(item.pullRequest),
+    item.picker === undefined ? null : JSON.stringify(item.picker),
     item.verification,
     item.verificationEvidence ?? null,
     item.notifyPending ? 1 : 0,
