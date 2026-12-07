@@ -4,6 +4,11 @@ import { createAnswerQueue } from "./src/answers/queue.js";
 import { INBOX_CHANNEL } from "./src/channels.js";
 import { errorMessage } from "./src/errors.js";
 import { type ExtractionDeps } from "./src/extraction/extract.js";
+import { createFindFiler } from "./src/filing/filer.js";
+import { createFilingHostClient } from "./src/filing/host-client.js";
+import { createSdkThreadTitles } from "./src/filing/threads.js";
+import { createWorldSource } from "./src/filing/world.js";
+import { createSdkWorkspaceSource } from "./src/filing/workspaces.js";
 import { createFocusRegistry } from "./src/focus.js";
 import {
   closeItemsForArchivedThread,
@@ -15,7 +20,12 @@ import { createThreadModelClient } from "./src/model/client.js";
 import { createPushNotifier } from "./src/notifications/push.js";
 import { listInboxThreads } from "./src/read/inbox-threads.js";
 import { inboxRpcContract, toJson } from "./src/rpc.js";
-import { readExtractionModels, settingsDescriptors } from "./src/settings.js";
+import {
+  readExtractionModels,
+  readFilingSettings,
+  readSubstrateDir,
+  settingsDescriptors,
+} from "./src/settings.js";
 import { hasRunBackfill, markBackfillRan } from "./src/store/kv.js";
 import { openPluginStorage } from "./src/store/plugin-storage.js";
 import { createSdkThreadSource } from "./src/threads.js";
@@ -52,6 +62,24 @@ export default async function plugin(bb: BbPluginApi) {
     notifications: createPushNotifier(bb),
     verification,
     log: bb.log,
+  });
+
+  const filingHost = createFilingHostClient(bb);
+  const filing = createFindFiler({
+    store,
+    host: filingHost,
+    worlds: createWorldSource({
+      host: filingHost,
+      workspaces: createSdkWorkspaceSource(bb),
+      substrateDir: () => readSubstrateDir(settings),
+      log: bb.log,
+    }),
+    threads: createSdkThreadTitles(bb),
+    settings: { get: () => readFilingSettings(settings) },
+    log: bb.log,
+    changed: () => {
+      bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
+    },
   });
 
   const answers = createAnswerQueue({
@@ -106,6 +134,9 @@ export default async function plugin(bb: BbPluginApi) {
       toJson({ undone: await answers.undo(itemId) }),
     answers_pending: async (query) =>
       toJson({ answers: answers.pending(query) }),
+    find_destinations: async (query) =>
+      toJson({ destinations: await filing.destinations(query) }),
+    find_file: async (input) => toJson({ filed: await filing.file(input) }),
   });
 
   const backfill = createBackfill({

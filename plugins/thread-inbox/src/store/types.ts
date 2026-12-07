@@ -125,6 +125,7 @@ export const CHANGELOG_KINDS = [
   "thread-unarchived",
   "thread-shelved",
   "thread-unshelved",
+  "find-filed",
   "pr-merged",
 ] as const;
 export type ChangelogKind = (typeof CHANGELOG_KINDS)[number];
