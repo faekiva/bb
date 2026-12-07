@@ -363,6 +363,7 @@ describe("given a GitHub thread branch", () => {
       number: 21,
       state: "open",
       mergeability: "conflicting",
+      mergeState: "dirty",
       review: "changes-requested",
       checks: {
         total: 3,
@@ -378,6 +379,64 @@ describe("given a GitHub thread branch", () => {
     ]);
     expect(calls.at(-1)?.options).toEqual({ cwd: "/code/bb" });
   });
+
+  it.each([
+    { status: "BLOCKED", expected: "blocked" },
+    { status: "BEHIND", expected: "behind" },
+    { status: "UNSTABLE", expected: "unstable" },
+    { status: "HAS_HOOKS", expected: "has-hooks" },
+    { status: "CLEAN", expected: "clean" },
+    { status: "SOMETHING_NEW", expected: "unknown" },
+  ])(
+    "then a merge state of $status is kept as $expected instead of being dropped",
+    async ({ status, expected }) => {
+      const { harness } = entryFor({
+        results: {
+          "git rev-parse --show-toplevel": {
+            code: 0,
+            stdout: "/code/bb\n",
+            stderr: "",
+          },
+          "git remote get-url origin": {
+            code: 0,
+            stdout: "https://github.com/faekiva/bb.git\n",
+            stderr: "",
+          },
+          [GH_LIST]: {
+            code: 0,
+            stdout: JSON.stringify([
+              {
+                number: 21,
+                title: "Thread inbox PRs",
+                state: "OPEN",
+                url: "https://github.com/faekiva/bb/pull/21",
+                isDraft: false,
+                headRefName: "bb/entei",
+                baseRefName: "main",
+                mergeable: "MERGEABLE",
+                mergeStateStatus: status,
+                reviewDecision: "APPROVED",
+                statusCheckRollup: [
+                  { name: "lint", status: "COMPLETED", conclusion: "SUCCESS" },
+                ],
+              },
+            ]),
+            stderr: "",
+          },
+        },
+      });
+
+      const output = await harness.experimental_call("observePullRequests", {
+        targets: [{ path: "/code/bb", branch: "bb/entei" }],
+      });
+
+      expect(prObservationSchema.parse(output.results[0].pr)).toMatchObject({
+        mergeState: expected,
+        mergeability: "mergeable",
+        review: "approved",
+      });
+    },
+  );
 
   it("then a branch gh knows no pull request for is not an error", async () => {
     const { harness } = entryFor({
