@@ -1,4 +1,6 @@
 import { type BbPluginApi } from "@get-bb/plugin-sdk";
+import { createSdkAnswerDelivery } from "./src/answers/delivery.js";
+import { createAnswerQueue } from "./src/answers/queue.js";
 import { INBOX_CHANNEL } from "./src/channels.js";
 import { errorMessage } from "./src/errors.js";
 import { type ExtractionDeps } from "./src/extraction/extract.js";
@@ -38,6 +40,18 @@ export default async function plugin(bb: BbPluginApi) {
     log: bb.log,
   });
 
+  const answers = createAnswerQueue({
+    delivery: createSdkAnswerDelivery(bb),
+    store,
+    log: bb.log,
+    changed: () => {
+      bb.realtime.publish(INBOX_CHANNEL, { changed: "answers" });
+    },
+  });
+  bb.onDispose(() => {
+    answers.dispose();
+  });
+
   bb.events.on("thread.idle", async ({ thread, lastAssistantText }) => {
     await idle({ thread, lastAssistantText });
     bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
@@ -72,6 +86,12 @@ export default async function plugin(bb: BbPluginApi) {
       focus.report(report);
       return toJson({ focusedThreadIds: focus.focusedThreadIds() });
     },
+    answer_send: async (press) =>
+      toJson({ pending: await answers.press(press) }),
+    answer_undo: async ({ itemId }) =>
+      toJson({ undone: await answers.undo(itemId) }),
+    answers_pending: async (query) =>
+      toJson({ answers: answers.pending(query) }),
   });
 
   const backfill = createBackfill({

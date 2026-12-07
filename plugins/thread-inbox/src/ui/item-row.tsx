@@ -1,12 +1,15 @@
 import { Icon } from "@/components/ui/icon";
 import { verificationBadge } from "./inbox-data.js";
+import { ItemAnswers } from "./item-answers.js";
 import { KIND_ICONS, KIND_SINGULAR } from "./kinds.js";
+import type { AnswerActions } from "./use-answers.js";
 import type { InboxItem } from "./types.js";
 
 export interface ItemRowProps {
   item: InboxItem;
   thread?: string;
   showKind?: boolean;
+  answers: AnswerActions;
   onOpenThread: (threadId: string) => void;
   onOpenThreadInbox: (threadId: string) => void;
 }
@@ -15,10 +18,12 @@ export function ItemRow({
   item,
   thread,
   showKind = false,
+  answers,
   onOpenThread,
   onOpenThreadInbox,
 }: ItemRowProps) {
   const verification = verificationBadge(item);
+  const answerable = item.answers.length > 0;
   return (
     <li
       data-item-id={item.id}
@@ -33,7 +38,7 @@ export function ItemRow({
         />
         <div className="min-w-0 flex-1">
           <p className="text-xs leading-5 text-foreground">{item.text}</p>
-          {item.detail === undefined ? null : (
+          {answerable || item.detail === undefined ? null : (
             <p className="text-2xs leading-4 text-muted-foreground">
               {item.detail}
             </p>
@@ -76,6 +81,7 @@ export function ItemRow({
               </span>
             )}
           </div>
+          {answerable ? <ItemAnswers item={item} actions={answers} /> : null}
         </div>
         <button
           type="button"
