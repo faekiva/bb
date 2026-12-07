@@ -32,6 +32,8 @@ export interface GithubDeps {
 
 const MAX_DETAIL_CHARS = 300;
 const GH_TIMEOUT_NOTE = "GitHub CLI";
+const GH_JSON_FIELDS =
+  "number,title,state,url,isDraft,headRefName,baseRefName,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup";
 
 function repoFlag(repo: GithubRepo): string {
   return repo.host === "github.com" ? repo.repo : `${repo.host}/${repo.repo}`;
@@ -68,26 +70,31 @@ function checksFromRollup(rollup: unknown): CheckTally {
 
 function observationFor(
   repo: GithubRepo,
-  branch: string,
   raw: unknown,
+  branch: string | null,
 ): PrObservation {
+  const subject =
+    branch === null ? "a pull request" : `the pull request for ${branch}`;
   const pull = asObject(raw);
   if (pull === null) {
-    throw new Error(
-      `GitHub described the pull request for ${branch} as not an object`,
-    );
+    throw new Error(`GitHub described ${subject} as not an object`);
   }
   const number = getNumber(pull, "number");
   const url = getString(pull, "url");
   const stateRaw = getString(pull, "state")?.toUpperCase();
   const baseBranch = getString(pull, "baseRefName");
-  const headBranch = getString(pull, "headRefName");
-  if (number === null || url === null || baseBranch === null) {
+  const headBranch = getString(pull, "headRefName") ?? branch;
+  if (
+    number === null ||
+    url === null ||
+    headBranch === null ||
+    baseBranch === null
+  ) {
     throw new Error(
-      `GitHub described a pull request for ${branch} without the number, URL or base branch`,
+      `GitHub described ${subject} without the number, URL, head branch or base branch`,
     );
   }
-  if (headBranch !== null && headBranch !== branch) {
+  if (branch !== null && headBranch !== branch) {
     throw new Error(
       `GitHub answered about ${headBranch} when ${branch} was asked for`,
     );
@@ -108,7 +115,7 @@ function observationFor(
           ? "open"
           : "closed",
     draft: getBoolean(pull, "isDraft") === true,
-    branch,
+    branch: headBranch,
     baseBranch,
     mergeability: mergeabilityOf(
       mergeableRaw === "MERGEABLE"
@@ -164,6 +171,51 @@ function parseList(stdout: string, branch: string): unknown[] {
   }
 }
 
+export async function observeGithubPullRequestByNumber(
+  deps: GithubDeps,
+  repo: GithubRepo,
+  cwd: string,
+  number: number,
+): Promise<PrObservation | null> {
+  const result = await deps.run(
+    [
+      "gh",
+      "pr",
+      "view",
+      String(number),
+      "--repo",
+      repoFlag(repo),
+      "--json",
+      GH_JSON_FIELDS,
+    ],
+    { cwd },
+  );
+  if (result.code !== 0) {
+    if (
+      /could not resolve to a pullrequest|no pull requests? found/iu.test(
+        result.stderr,
+      )
+    ) {
+      return null;
+    }
+    throw new Error(
+      `${GH_TIMEOUT_NOTE} could not read pull request #${String(number)}: ${snippet(result.stderr.trim() || result.stdout, MAX_DETAIL_CHARS)}`,
+    );
+  }
+  const text = result.stdout.trim();
+  if (text === "") return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch {
+    throw new Error(
+      `GitHub answered with something that is not JSON for #${String(number)}: ${snippet(result.stdout, MAX_DETAIL_CHARS)}`,
+    );
+  }
+  if (asObject(parsed) === null) return null;
+  return observationFor(repo, parsed, null);
+}
+
 export async function observeGithubPullRequests(
   deps: GithubDeps,
   repo: GithubRepo,
@@ -186,7 +238,7 @@ export async function observeGithubPullRequests(
         "--limit",
         "20",
         "--json",
-        "number,title,state,url,isDraft,headRefName,baseRefName,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup",
+        GH_JSON_FIELDS,
       ],
       { cwd },
     );
@@ -198,7 +250,7 @@ export async function observeGithubPullRequests(
     }
     const pull = pick(parseList(result.stdout, branch), branch);
     if (pull === undefined) continue;
-    found.set(branch, observationFor(repo, branch, pull));
+    found.set(branch, observationFor(repo, pull, branch));
   }
   return found;
 }
