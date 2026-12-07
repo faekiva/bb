@@ -61,6 +61,49 @@ function inboxRpc(data: InboxData) {
       threads_list: () => ({ threads: data.threads }),
       changelog_list: () => ({ events: data.events }),
       answers_pending: () => ({ answers: [] }),
+      find_destinations: () => ({ destinations: [] }),
+    },
+  };
+}
+
+interface Destinations {
+  destinations: readonly {
+    itemId: string;
+    threadId: string;
+    destination: unknown;
+  }[];
+}
+
+interface FiledResponse {
+  destination: unknown;
+  reference: { kind: "task"; taskId: string } | { kind: "issue"; url: string };
+  filedAt: string;
+}
+
+function filingRpc(
+  data: InboxData,
+  destinations: Destinations,
+  options: { fail?: string; reference?: FiledResponse["reference"] } = {},
+) {
+  return {
+    experimental_rpcContract: inboxRpcContract,
+    rpc: {
+      items_list: () => ({ items: data.items }),
+      threads_list: () => ({ threads: data.threads }),
+      changelog_list: () => ({ events: data.events }),
+      answers_pending: () => ({ answers: [] }),
+      find_destinations: () => destinations,
+      find_file: (input: unknown) => {
+        if (options.fail !== undefined) throw new Error(options.fail);
+        const pressed = input as { destination: unknown };
+        return {
+          filed: {
+            destination: pressed.destination,
+            reference: options.reference ?? { kind: "task", taskId: "raikou" },
+            filedAt: AT,
+          },
+        };
+      },
     },
   };
 }
@@ -80,6 +123,7 @@ function answeringRpc(data: InboxData) {
       threads_list: () => ({ threads: data.threads }),
       changelog_list: () => ({ events: data.events }),
       answers_pending: () => ({ answers: pending }),
+      find_destinations: () => ({ destinations: [] }),
       answer_send: (input: unknown) => {
         const pressed = input as PressedAnswer;
         const answer: PendingAnswer = {
@@ -753,6 +797,256 @@ describe("given an item whose reply offered nothing to explain and no answers", 
       ),
     ).toBeTruthy();
     expect(within(row).getByLabelText("Answer in your own words")).toBeTruthy();
+
+    slot.unmount();
+  });
+});
+
+describe("given an open Find", () => {
+  const data: InboxData = {
+    items: [
+      item({
+        id: "i-find-gate",
+        threadId: "thr-migration",
+        kind: "find",
+        text: "The thread-triage TT1 gate never runs the lint step.",
+      }),
+    ],
+    threads: [thread("thr-migration", "Migrate to Postgres")],
+    events: NOTHING,
+  };
+
+  const planDestination = {
+    kind: "plan",
+    hostId: "host-1",
+    root: "/repo",
+    plan: "thread-triage",
+    node: "TT1",
+    label: "thread-triage/TT1",
+  } as const;
+
+  async function row(slot: {
+    findByText(text: string): Promise<HTMLElement>;
+  }): Promise<HTMLElement> {
+    const text = await slot.findByText(
+      "The thread-triage TT1 gate never runs the lint step.",
+    );
+    const found = text.closest<HTMLElement>("[data-item-id]");
+    if (found === null) throw new Error("the find rendered no row");
+    return found;
+  }
+
+  const renderFilingPanel = (
+    destinations: Destinations,
+    options: { fail?: string; reference?: FiledResponse["reference"] } = {},
+  ) =>
+    renderSlot(navPanel!, { subPath: "" }, filingRpc(data, destinations, options));
+
+  it("then the button names its destination before anything is filed", async () => {
+    const slot = renderFilingPanel({
+      destinations: [{ itemId: "i-find-gate", threadId: "thr-migration", destination: planDestination }],
+    });
+    const found = await row(slot);
+
+    const button = found.querySelector<HTMLButtonElement>("[data-file-it]");
+    expect(button?.textContent).toContain("File it");
+    expect(
+      within(found).getByText("thread-triage/TT1"),
+    ).toBeTruthy();
+    expect(button?.disabled).toBe(false);
+    expect(
+      slot.inspection.rpcCalls.filter((call) => call.method === "find_file"),
+    ).toEqual([]);
+
+    slot.unmount();
+  });
+
+  it("then pressing it files exactly that destination and says where it landed", async () => {
+    const slot = renderFilingPanel({
+      destinations: [{ itemId: "i-find-gate", threadId: "thr-migration", destination: planDestination }],
+    });
+    const found = await row(slot);
+
+    fireEvent.click(found.querySelector<HTMLButtonElement>("[data-file-it]")!);
+
+    expect(await within(found).findByText("Filed in thread-triage/TT1 as task raikou")).toBeTruthy();
+    expect(
+      slot.inspection.rpcCalls.filter((call) => call.method === "find_file"),
+    ).toEqual([
+      {
+        method: "find_file",
+        input: { itemId: "i-find-gate", destination: planDestination },
+      },
+    ]);
+
+    slot.unmount();
+  });
+
+  it("then a no-plan destination is named as no plan", async () => {
+    const slot = renderFilingPanel({
+      destinations: [
+        {
+          itemId: "i-find-gate",
+          threadId: "thr-migration",
+          destination: {
+            kind: "no-plan",
+            hostId: "host-1",
+            root: "/repo",
+            label: "no plan",
+          },
+        },
+      ],
+    });
+    const found = await row(slot);
+
+    expect(within(found).getByText("no plan")).toBeTruthy();
+    fireEvent.click(found.querySelector<HTMLButtonElement>("[data-file-it]")!);
+
+    expect(await within(found).findByText("Filed as task raikou, in no plan")).toBeTruthy();
+    expect(
+      slot.inspection.rpcCalls.filter((call) => call.method === "find_file"),
+    ).toEqual([
+      {
+        method: "find_file",
+        input: {
+          itemId: "i-find-gate",
+          destination: {
+            kind: "no-plan",
+            hostId: "host-1",
+            root: "/repo",
+            label: "no plan",
+          },
+        },
+      },
+    ]);
+
+    slot.unmount();
+  });
+
+  it("then an unreachable store is named as a forge issue with its reason", async () => {
+    const slot = renderFilingPanel(
+      {
+        destinations: [
+          {
+            itemId: "i-find-gate",
+            threadId: "thr-migration",
+            destination: {
+              kind: "forge",
+              hostId: "host-1",
+              path: "/repo",
+              forge: "github",
+              host: "github.com",
+              repo: "faekiva/bb",
+              because: "store UNREACHABLE over ws-store.tailnet.ts.net",
+              label: "GitHub issue on faekiva/bb",
+            },
+          },
+        ],
+      },
+      {
+        reference: {
+          kind: "issue",
+          url: "https://github.com/faekiva/bb/issues/13",
+        },
+      },
+    );
+    const found = await row(slot);
+
+    expect(within(found).getByText("GitHub issue on faekiva/bb")).toBeTruthy();
+    expect(
+      within(found).getByText("store UNREACHABLE over ws-store.tailnet.ts.net"),
+    ).toBeTruthy();
+
+    fireEvent.click(found.querySelector<HTMLButtonElement>("[data-file-it]")!);
+
+    expect(
+      await within(found).findByText(
+        "Filed as a GitHub issue: https://github.com/faekiva/bb/issues/13",
+      ),
+    ).toBeTruthy();
+    expect(
+      slot.inspection.rpcCalls.filter((call) => call.method === "find_file"),
+    ).toEqual([
+      {
+        method: "find_file",
+        input: {
+          itemId: "i-find-gate",
+          destination: {
+            kind: "forge",
+            hostId: "host-1",
+            path: "/repo",
+            forge: "github",
+            host: "github.com",
+            repo: "faekiva/bb",
+            because: "store UNREACHABLE over ws-store.tailnet.ts.net",
+            label: "GitHub issue on faekiva/bb",
+          },
+        },
+      },
+    ]);
+
+    slot.unmount();
+  });
+
+  it("then a Find with no destination says why and cannot be pressed", async () => {
+    const slot = renderFilingPanel({
+      destinations: [
+        {
+          itemId: "i-find-gate",
+          threadId: "thr-migration",
+          destination: {
+            kind: "unavailable",
+            reason: "cannot tell where to file it: kubectl not found",
+          },
+        },
+      ],
+    });
+    const found = await row(slot);
+
+    const button = found.querySelector<HTMLButtonElement>("[data-file-it]");
+    expect(button?.disabled).toBe(true);
+    expect(
+      within(found).getByText("cannot tell where to file it: kubectl not found"),
+    ).toBeTruthy();
+
+    fireEvent.click(button!);
+
+    expect(
+      slot.inspection.rpcCalls.filter((call) => call.method === "find_file"),
+    ).toEqual([]);
+
+    slot.unmount();
+  });
+
+  it("then a filing that fails says so without claiming anything was filed", async () => {
+    const slot = renderFilingPanel(
+      { destinations: [{ itemId: "i-find-gate", threadId: "thr-migration", destination: planDestination }] },
+      { fail: "nothing was filed: ws new refused to file it: unknown <phase>" },
+    );
+    const found = await row(slot);
+
+    fireEvent.click(found.querySelector<HTMLButtonElement>("[data-file-it]")!);
+
+    expect(
+      await within(found).findByText(
+        "nothing was filed: ws new refused to file it: unknown <phase>",
+      ),
+    ).toBeTruthy();
+    expect(found.querySelector("[data-filing-filed]")).toBeNull();
+
+    slot.unmount();
+  });
+
+  it("then an Ask on the same board is never offered File it", async () => {
+    const slot = renderFilingPanel({
+      destinations: [{ itemId: "i-find-gate", threadId: "thr-migration", destination: planDestination }],
+    });
+    const text = await slot.findByText(
+      "The thread-triage TT1 gate never runs the lint step.",
+    );
+    const found = text.closest<HTMLElement>("[data-item-id]");
+    expect(found?.getAttribute("data-item-kind")).toBe("find");
+    expect(found?.querySelector("[data-item-filing]")).toBeTruthy();
 
     slot.unmount();
   });
