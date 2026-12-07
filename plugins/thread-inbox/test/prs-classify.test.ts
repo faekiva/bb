@@ -140,8 +140,9 @@ describe("given a green, approved pull request that the forge still blocks", () 
 
     expect(classified.phase).toBe("blocked");
     expect(classified.reasons).toEqual([
-      "the forge is still blocking the merge (a required review or check has not passed)",
+      "the forge reports the merge as blocked",
     ]);
+    expect(classified.reasons.join(" ")).not.toMatch(/review|check/u);
   });
 });
 
@@ -159,15 +160,11 @@ describe("given a pull request whose base branch has moved ahead", () => {
 });
 
 describe("given a forge merge state with no clean meaning", () => {
-  it("then an unsettled check, pending hooks and an unknown state each keep it waiting", () => {
+  it("then an unstable merge and an unknown state each keep it waiting, without inventing a cause", () => {
     const cases = [
       {
         mergeState: "unstable" as const,
-        reason: "the forge says a check has not settled",
-      },
-      {
-        mergeState: "has-hooks" as const,
-        reason: "the forge is still running its pre-receive hooks",
+        reason: "the forge reports the merge as unstable",
       },
       {
         mergeState: "unknown" as const,
@@ -179,7 +176,23 @@ describe("given a forge merge state with no clean meaning", () => {
       const classified = classifyPullRequest(observation({ mergeState }));
       expect(classified.phase).toBe("waiting");
       expect(classified.reasons).toEqual([reason]);
+      expect(classified.reasons.join(" ")).not.toMatch(
+        /pre-receive|hook|review/u,
+      );
     }
+  });
+
+  it("then configured merge hooks do not invent activity and do not stop a ready merge", () => {
+    const classified = classifyPullRequest(
+      observation({ mergeState: "has-hooks" }),
+    );
+
+    expect(classified.phase).toBe("ready");
+    expect(classified.reasons).toEqual([
+      "no conflicts with main",
+      "2 checks passed",
+    ]);
+    expect(classified.reasons.join(" ")).not.toMatch(/hook/u);
   });
 
   it("then a dirty state is a conflict even when the mergeable flag said otherwise", () => {

@@ -36,6 +36,7 @@ describe("given more open thread branches on one machine than one host call take
               results: targets.map((target) => ({
                 path: target.path,
                 branch: target.branch,
+                number: target.number ?? null,
                 pr: null,
                 problem: null,
               })),
@@ -74,6 +75,7 @@ describe("given more open thread branches on one machine than one host call take
               results: targets.map((target) => ({
                 path: target.path,
                 branch: target.branch,
+                number: target.number ?? null,
                 pr: null,
                 problem: null,
               })),
