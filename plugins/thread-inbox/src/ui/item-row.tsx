@@ -23,6 +23,10 @@ export function ItemRow({
   onOpenThreadInbox,
 }: ItemRowProps) {
   const verification = verificationBadge(item);
+  const evidence =
+    item.verification === "verified"
+      ? (item.verificationEvidence ?? null)
+      : null;
   return (
     <li
       data-item-id={item.id}
@@ -75,6 +79,14 @@ export function ItemRow({
               </span>
             )}
           </div>
+          {evidence === null ? null : (
+            <p
+              data-verification-evidence
+              className="mt-1 text-2xs leading-4 text-subtle-foreground"
+            >
+              {evidence}
+            </p>
+          )}
           <ItemAnswers item={item} actions={answers} />
         </div>
         <button

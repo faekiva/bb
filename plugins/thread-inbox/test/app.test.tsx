@@ -222,6 +222,58 @@ describe("given open items waiting on the user in several threads", () => {
   });
 });
 
+describe("given a claim the verifier is checking and one it has settled", () => {
+  const data: InboxData = {
+    items: [
+      item({
+        id: "i-checking",
+        threadId: "thr-migration",
+        kind: "find",
+        text: "The health check is broken.",
+        premise: "https://example.test/health",
+        verification: "verifying",
+      }),
+      item({
+        id: "i-verified",
+        threadId: "thr-migration",
+        kind: "find",
+        text: "The deploy script drops the lock.",
+        premise: "the deploy script drops the lock",
+        verification: "verified",
+        verificationEvidence:
+          "Ran the deploy script on a clean checkout: it dropped the lock.",
+      }),
+    ],
+    threads: TWO_THREADS,
+    events: NOTHING,
+  };
+
+  it("then a spinning wheel shows while the check runs and a verified check with its evidence once it settles", async () => {
+    const slot = renderPanel("", data);
+
+    const finds = await slot.findByRole("region", { name: "Finds" });
+    const checking = within(finds)
+      .getByText("Verifying")
+      .closest('[data-verification="verifying"]');
+    expect(checking?.querySelector(".animate-spin")).toBeTruthy();
+
+    const verified = within(finds)
+      .getByText("Verified")
+      .closest('[data-verification="verified"]');
+    expect(verified?.querySelector(".animate-spin")).toBeNull();
+    expect(
+      within(finds).getByText(
+        "Ran the deploy script on a clean checkout: it dropped the lock.",
+      ),
+    ).toBeTruthy();
+    expect(finds.querySelectorAll("[data-verification-evidence]")).toHaveLength(
+      1,
+    );
+
+    slot.unmount();
+  });
+});
+
 describe("given a shelved thread holding an open item", () => {
   const shelved = thread("thr-parked", "Parked docs work", null, true);
   const data: InboxData = {
