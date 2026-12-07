@@ -15,10 +15,10 @@ type ReadResult = Awaited<ReturnType<BbPluginApi["sdk"]["files"]["read"]>>;
 type WriteResult = Awaited<ReturnType<BbPluginApi["sdk"]["files"]["write"]>>;
 
 interface EventReadArgs {
-  afterSeq?: string;
-  beforeSeq?: string;
+  afterSeq?: number | string;
+  beforeSeq?: number | string;
   order?: "asc" | "desc";
-  limit?: string;
+  limit?: number | string;
 }
 
 function itemEvent(seq: number, createdAt: number, item: EventItem): EventRow {
