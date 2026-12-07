@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { pullRequestForgeSchema } from "../store/types.js";
 
-const isoInstant = z.string().refine(
-  (value) => !Number.isNaN(Date.parse(value)),
-  { message: "expected an ISO-8601 instant" },
-);
+const isoInstant = z
+  .string()
+  .refine((value) => !Number.isNaN(Date.parse(value)), {
+    message: "expected an ISO-8601 instant",
+  });
 
 export const PR_STATES = ["open", "merged", "closed"] as const;
 export type PrState = (typeof PR_STATES)[number];
@@ -23,6 +24,20 @@ export const PR_REVIEWS = [
 ] as const;
 export type PrReview = (typeof PR_REVIEWS)[number];
 export const prReviewSchema = z.enum(PR_REVIEWS);
+
+export const PR_MERGE_STATES = [
+  "clean",
+  "blocked",
+  "behind",
+  "dirty",
+  "unstable",
+  "draft",
+  "has-hooks",
+  "unknown",
+  "unreported",
+] as const;
+export type PrMergeState = (typeof PR_MERGE_STATES)[number];
+export const prMergeStateSchema = z.enum(PR_MERGE_STATES);
 
 export const prCheckSchema = z.object({
   name: z.string().min(1),
@@ -51,6 +66,7 @@ export const prObservationSchema = z.object({
   branch: z.string().min(1),
   baseBranch: z.string().min(1),
   mergeability: prMergeabilitySchema,
+  mergeState: prMergeStateSchema,
   checks: prChecksSchema,
   review: prReviewSchema,
 });
@@ -82,9 +98,7 @@ export const prActionAvailabilitySchema = z.object({
   enabled: z.boolean(),
   hint: z.string().min(1),
 });
-export type PrActionAvailability = z.infer<
-  typeof prActionAvailabilitySchema
->;
+export type PrActionAvailability = z.infer<typeof prActionAvailabilitySchema>;
 
 export const prEntrySchema = z.object({
   itemId: z.string().min(1),
@@ -103,9 +117,7 @@ export const prProblemSchema = z.object({
 });
 export type PrProblem = z.infer<typeof prProblemSchema>;
 
-export const prsListQuerySchema = z
-  .object({ refresh: z.boolean() })
-  .partial();
+export const prsListQuerySchema = z.object({ refresh: z.boolean() }).partial();
 export type PrsListQuery = z.input<typeof prsListQuerySchema>;
 
 export const prsListOutputSchema = z.object({
