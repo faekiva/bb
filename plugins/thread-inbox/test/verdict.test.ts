@@ -17,6 +17,7 @@ function claim(overrides: Partial<Item> = {}): Item {  return {
     blocking: false,
     premise: "the staging health URL is broken",
     verification: "unverified",
+    notifyPending: false,
     status: "open",
     createdAt: AT,
     updatedAt: AT,

@@ -14,4 +14,5 @@ export interface NewBlocker {
   threadId: string;
   kind: BlockingItemKind;
   text: string;
+  premise?: string;
 }
