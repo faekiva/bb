@@ -16,6 +16,9 @@ const PR_GATE_SCOPE_PATH = ".github/fork-pr-gate/select-scope.mjs";
 const KNOWN_CONFLICTS = [AGENTS_PATH, PROTOCOL_PATH, CONTRACT_TEST_PATH];
 const FORK_EDIT_PATHS = [
   "apps/server/src/services/plugins/builtin-registry.ts",
+  "apps/server/test/services/plugins/builtin-plugins.test.ts",
+  "apps/server/test/services/plugins/builtin-registry.test.ts",
+  "apps/web/src/marketplace/bundled-marketplace.ts",
   "docs/configuration.md",
   "packages/bundled-plugins/package.json",
   "plugins/bb-official.json",
@@ -60,6 +63,7 @@ const FORK_EDIT_PATHS = [
   "pnpm-lock.yaml",
   "scripts/forkable-plugins.json",
 ];
+const FORK_ONLY_PREFIXES = ["plugins/thread-inbox/"];
 const ALLOWED_FILES = new Set([
   ...KNOWN_CONFLICTS,
   ...FORK_EDIT_PATHS,
@@ -160,6 +164,7 @@ function appendGlobal(pattern) {
 function describeContract() {
   return {
     allowedPaths: [...ALLOWED_FILES].sort(),
+    allowedPrefixes: [...FORK_ONLY_PREFIXES].sort(),
     knownConflictResolutions: [
       `${AGENTS_PATH}: take the fork's version; an upstream edit to it in the range escalates instead`,
       `${PROTOCOL_PATH}: ${grouped(PROTOCOL_OFFSET)} + upstream's value`,
@@ -169,7 +174,7 @@ function describeContract() {
     protocolRule: `HOST_DAEMON_PROTOCOL_VERSION = ${grouped(PROTOCOL_OFFSET)} + upstream's value; the contract test asserts that value true and the bare upstream value false`,
     verification: [
       "git log --no-merges --oneline upstream/main..HEAD carries exactly the fork's own commits, because the rebase flattens the fork's pull-request merges",
-      "git diff --name-only upstream/main..HEAD stays inside allowedPaths",
+      "git diff --name-only upstream/main..HEAD stays inside allowedPaths, or inside an allowedPrefixes tree that upstream/main does not contain",
       "the protocol constant and the contract test assertions match protocolRule",
       `HEAD:${AGENTS_PATH} still contains "## Fork Policy"`,
     ],
@@ -310,14 +315,29 @@ function rebase(context) {
   return resolved;
 }
 
+function isDeclaredPath(path, upstreamFiles) {
+  if (ALLOWED_FILES.has(path)) return true;
+  return FORK_ONLY_PREFIXES.some(
+    (prefix) => path.startsWith(prefix) && !upstreamFiles.has(path),
+  );
+}
+
 function verify(context) {
   const changed = lines(
     mustGit(["diff", "--name-only", "upstream/main..HEAD"], context.scratch),
   );
-  const unexpected = changed.filter((path) => !ALLOWED_FILES.has(path));
+  const upstreamFiles = new Set(
+    lines(
+      mustGit(
+        ["ls-tree", "-r", "--name-only", "upstream/main"],
+        context.scratch,
+      ),
+    ),
+  );
+  const unexpected = changed.filter((path) => !isDeclaredPath(path, upstreamFiles));
   if (unexpected.length > 0) {
     throw new Escalate(
-      `the rebased tip changes files the fork does not own: ${unexpected.join(", ")}; declare them in ${SELF_PATH} (ALLOWED_FILES for a fork-only file, FORK_EDIT_PATHS for a product edit) or drop the change`,
+      `the rebased tip changes files the fork does not own: ${unexpected.join(", ")}; declare them in ${SELF_PATH} (ALLOWED_FILES for a fork-only file, FORK_ONLY_PREFIXES for a fork-only tree, FORK_EDIT_PATHS for a product edit) or drop the change`,
     );
   }
   const missing = KNOWN_CONFLICTS.filter((path) => !changed.includes(path));
@@ -443,6 +463,7 @@ function buildReport(reason, context) {
   }
   const contract = describeContract();
   details.push(`allowed paths: ${contract.allowedPaths.join(", ")}`);
+  details.push(`allowed prefixes: ${contract.allowedPrefixes.join(", ")}`);
   details.push(`known conflict resolutions: ${contract.knownConflictResolutions.join(" | ")}`);
   details.push(`protocol rule: ${contract.protocolRule}`);
   details.push(`verification: ${contract.verification.join(" | ")}`);
