@@ -110,11 +110,13 @@ export async function extractThreadItems(
     if (!item.blocking || !isBlockingItemKind(item.kind)) return;
     if (blockingBefore.has(item.id) || recordedBlockers.has(item.id)) return;
     recordedBlockers.add(item.id);
+    const premise = (item.premise ?? "").trim();
     outcome.newBlockers.push({
       itemId: item.id,
       threadId: item.threadId,
       kind: item.kind,
       text: item.text,
+      ...(premise === "" ? {} : { premise }),
     });
   };
 

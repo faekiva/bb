@@ -18,6 +18,7 @@ import { createBackfill } from "./src/lifecycle/backfill.js";
 import { createIdleHandler } from "./src/lifecycle/idle.js";
 import { createThreadModelClient } from "./src/model/client.js";
 import { createPushNotifier } from "./src/notifications/push.js";
+import { createVerifiedPushes } from "./src/notifications/verified.js";
 import { createPrActions } from "./src/prs/actions.js";
 import { createSdkPrChildStarter } from "./src/prs/delivery.js";
 import { discoverLinkedPullRequests, discoverPullRequests } from "./src/prs/discover.js";
@@ -43,6 +44,9 @@ export default async function plugin(bb: BbPluginApi) {
   const focus = createFocusRegistry();
   const settings = bb.settings.define(settingsDescriptors);
 
+  const notifications = createPushNotifier(bb);
+  const threadTitles = createSdkThreadTitles(bb);
+
   const extraction: ExtractionDeps = {
     store,
     model: createThreadModelClient(bb),
@@ -57,6 +61,12 @@ export default async function plugin(bb: BbPluginApi) {
       model: async () => (await readExtractionModels(settings)).unfocused,
     }),
     log: bb.log,
+    pushes: createVerifiedPushes({
+      store,
+      notify: notifications,
+      log: bb.log,
+      threadTitle: (threadId) => threadTitles.title(threadId),
+    }),
     changed: () => {
       bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
     },
@@ -65,7 +75,7 @@ export default async function plugin(bb: BbPluginApi) {
   const idle = createIdleHandler({
     pluginId: bb.pluginId,
     extraction,
-    notifications: createPushNotifier(bb),
+    notifications,
     verification,
     log: bb.log,
   });
@@ -81,7 +91,7 @@ export default async function plugin(bb: BbPluginApi) {
       substrateDir: () => readSubstrateDir(settings),
       log: bb.log,
     }),
-    threads: createSdkThreadTitles(bb),
+    threads: threadTitles,
     settings: { get: () => readFilingSettings(settings) },
     log: bb.log,
     changed: () => {

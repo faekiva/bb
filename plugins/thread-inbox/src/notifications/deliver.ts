@@ -10,6 +10,7 @@ export interface BlockerDeliveryDeps {
 export interface BlockerDeliveryResult {
   notified: number;
   notifyFailed: number;
+  awaitingVerification: NewBlocker[];
 }
 
 export interface NotifyTarget {
@@ -17,16 +18,30 @@ export interface NotifyTarget {
   title: string | null;
 }
 
+export function awaitsVerification(
+  blocker: Pick<NewBlocker, "premise">,
+): boolean {
+  return (blocker.premise ?? "").trim() !== "";
+}
+
 export async function notifyBlockers(
   deps: BlockerDeliveryDeps,
   thread: NotifyTarget,
   blockers: readonly NewBlocker[],
 ): Promise<BlockerDeliveryResult> {
-  const result: BlockerDeliveryResult = { notified: 0, notifyFailed: 0 };
+  const result: BlockerDeliveryResult = {
+    notified: 0,
+    notifyFailed: 0,
+    awaitingVerification: [],
+  };
   const notify = deps.notify;
   if (notify === undefined) return result;
 
   for (const blocker of blockers) {
+    if (awaitsVerification(blocker)) {
+      result.awaitingVerification.push(blocker);
+      continue;
+    }
     try {
       await notify.notify({ ...blocker, threadTitle: thread.title });
       result.notified += 1;
