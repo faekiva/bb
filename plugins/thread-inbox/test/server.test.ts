@@ -8,7 +8,7 @@ import {
   createPluginStorageStore,
   type PluginDatabase,
 } from "../src/store/plugin-storage.js";
-import type { ChangelogEvent, Item } from "../src/store/types.js";
+import type { ChangelogEvent, InboxStore, Item } from "../src/store/types.js";
 import type { InboxThread } from "../src/read/inbox-threads.js";
 import { modelJson, SIX_KINDS_REPLY } from "./fixtures.js";
 
@@ -596,5 +596,349 @@ describe("given an open Ask with recommended answers", () => {
         Date.parse(result.pending.pressedAt),
     ).toBe(3_000);
     await host.harness.behavior.callRpc("answer_undo", { itemId: item.id });
+  });
+});
+
+const CLAIM_REPLY = modelJson({
+  items: [
+    {
+      kind: "find",
+      text: "The staging health URL returns 503.",
+      premise: "the staging health URL is broken",
+    },
+    { kind: "status", text: "The migration is blocked on the database choice." },
+  ],
+});
+
+const NO_CLAIM_REPLY = modelJson({
+  items: [
+    { kind: "ask", text: "Which database should the migration use?" },
+    { kind: "offer", text: "I can also tidy the deployment docs." },
+    { kind: "status", text: "Waiting on the database choice." },
+  ],
+});
+
+const verdictJson = (verdict: string, evidence: string): string =>
+  JSON.stringify({ verdict, evidence });
+
+interface ClaimHostOptions {
+  modelReplies?: string[];
+  verifierReplies?: (string | null)[];
+  listed?: unknown[];
+  replies?: Record<string, string | null>;
+}
+
+describe("given a reply that reports a problem with the world", () => {
+  const hosts: ReturnType<typeof createFakePluginHost>[] = [];
+
+  const load = async (options: ClaimHostOptions = {}) => {
+    const modelReplies = [...(options.modelReplies ?? [])];
+    const verifierReplies = [...(options.verifierReplies ?? [])];
+    const observed: { verificationDuringCheck?: string } = {};
+    let workers = 0;
+    let verifiers = 0;
+    let storeRef: InboxStore | undefined;
+
+    const host = createFakePluginHost({
+      pluginId: "thread-inbox",
+      sdk: {
+        threads: {
+          get: async ({ threadId }: { threadId: string }) =>
+            makeThreadResponse({ id: threadId, projectId: "proj-1" }),
+          spawn: async (args: { pluginMetadata?: { purpose?: string } }) => ({
+            id:
+              args.pluginMetadata?.purpose === "thread-inbox-verification"
+                ? `thr-verify-${++verifiers}`
+                : `thr-worker-${++workers}`,
+          }),
+          wait: async ({ threadId }: { threadId: string }) => ({
+            matched: true,
+            target: { kind: "status" },
+            thread: makeThreadResponse({ id: threadId, status: "idle" }),
+            threadId,
+          }),
+          output: async ({ threadId }: { threadId: string }) => {
+            if (!threadId.startsWith("thr-verify")) {
+              return {
+                output: threadId.startsWith("thr-worker")
+                  ? (modelReplies.shift() ?? null)
+                  : (options.replies?.[threadId] ?? null),
+              };
+            }
+            const open = await storeRef?.listItems({ status: "all" });
+            observed.verificationDuringCheck = open?.find(
+              (item) => item.premise !== undefined,
+            )?.verification;
+            return { output: verifierReplies.shift() ?? null };
+          },
+          archive: async () => ({}),
+          stop: async () => ({}),
+          list: async () => options.listed ?? [],
+        },
+      },
+    });
+    hosts.push(host);
+    await plugin(host.bb);
+    const store = createPluginStorageStore({
+      db: host.bb.storage.database() as unknown as PluginDatabase,
+    });
+    storeRef = store;
+    return { ...host, store, observed };
+  };
+
+  afterEach(async () => {
+    for (const host of hosts.splice(0)) await host.harness.lifecycle.dispose();
+  });
+
+  const idle = async (
+    harness: ReturnType<typeof createFakePluginHost>["harness"],
+    threadId: string,
+    text: string,
+  ) => {
+    await harness.behavior.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({
+        id: threadId,
+        projectId: "proj-1",
+        status: "idle",
+      }),
+      lastAssistantText: text,
+    });
+  };
+
+  const verifierSpawns = (
+    harness: ReturnType<typeof createFakePluginHost>["harness"],
+  ) =>
+    harness.inspection.sdk
+      .callsTo("threads.spawn")
+      .map(([args]) => args as Record<string, unknown>)
+      .filter(
+        (args) =>
+          (args["pluginMetadata"] as { purpose?: string } | undefined)
+            ?.purpose === "thread-inbox-verification",
+      );
+
+  it("then a real verifier thread checks it, the item spins while it runs, and it settles with its check and evidence", async () => {
+    const host = await load({
+      modelReplies: [CLAIM_REPLY],
+      verifierReplies: [
+        verdictJson(
+          "verified",
+          "Loaded https://example.test/health: 503 as reported.",
+        ),
+      ],
+    });
+
+    await idle(host.harness, "thr-1", "The staging health URL returns 503.");
+
+    const checked = await vi.waitFor(async () => {
+      const items = itemsOf(
+        await host.harness.behavior.callRpc("items_list", {}),
+      );
+      const find = items.find((item) => item.kind === "find");
+      expect(find?.verification).toBe("verified");
+      return find as Item;
+    });
+
+    expect(host.observed.verificationDuringCheck).toBe("verifying");
+    expect(checked.status).toBe("open");
+    expect(checked.verificationEvidence).toBe(
+      "Loaded https://example.test/health: 503 as reported.",
+    );
+
+    const [spawn] = verifierSpawns(host.harness);
+    expect(spawn).toMatchObject({
+      projectId: "proj-1",
+      visibility: "hidden",
+      model: "neuralwatt/nw-flash-flex",
+      environment: { type: "project-default" },
+      origin: "plugin",
+      originPluginId: "thread-inbox",
+      pluginMetadata: {
+        purpose: "thread-inbox-verification",
+        itemId: checked.id,
+        itemThreadId: "thr-1",
+      },
+    });
+    expect(spawn?.["title"]).toMatch(/^thread-inbox premise check: /u);
+    const prompt = spawn?.["prompt"] as string;
+    expect(prompt).toContain("<claim>the staging health URL is broken</claim>");
+    expect(prompt).toContain("Read only");
+    expect(spawn?.["parentThreadId"]).toBeUndefined();
+
+    const archived = host.harness.inspection.sdk
+      .callsTo("threads.archive")
+      .map(([args]) => (args as { threadId: string }).threadId);
+    expect(archived).toContain("thr-verify-1");
+    expect(
+      host.harness.inspection.sdk
+        .callsTo("threads.stop")
+        .map(([args]) => (args as { threadId: string }).threadId),
+    ).toContain("thr-verify-1");
+
+    expect(eventsOf(await host.harness.behavior.callRpc("changelog_list", {}))
+      .map((event) => event.kind))
+      .not.toContain("item-closed");
+    expect(
+      host.harness.realtimeSignals.filter(
+        (signal) => signal.channel === "thread-inbox",
+      ).length,
+    ).toBeGreaterThanOrEqual(3);
+  });
+
+  it("then a claim that does not hold is dismissed with the check and its reason in the changelog", async () => {
+    const host = await load({
+      modelReplies: [CLAIM_REPLY],
+      verifierReplies: [
+        verdictJson("refuted", "The URL answered 200 OK from this host."),
+      ],
+    });
+
+    await idle(host.harness, "thr-1", "The staging health URL returns 503.");
+
+    const closed = await vi.waitFor(async () => {
+      const all = itemsOf(
+        await host.harness.behavior.callRpc("items_list", { status: "all" }),
+      );
+      const find = all.find((item) => item.kind === "find");
+      expect(find?.status).toBe("closed");
+      return find as Item;
+    });
+
+    expect(closed.closure).toMatchObject({ how: "premise-refuted" });
+    expect(closed.closure?.evidence).toContain("answered 200 OK");
+    expect(
+      itemsOf(await host.harness.behavior.callRpc("items_list", {})).map(
+        (item) => item.kind,
+      ),
+    ).not.toContain("find");
+
+    const events = eventsOf(
+      await host.harness.behavior.callRpc("changelog_list", {}),
+    );
+    const dismissal = events.find(
+      (event) => event.kind === "item-closed" && event.itemId === closed.id,
+    );
+    expect(dismissal?.reason).toContain("the claim does not hold");
+    expect(dismissal?.reason).toContain("answered 200 OK");
+  });
+
+  it("then a reply that rests on nothing about the world spawns no verifier", async () => {
+    const host = await load({ modelReplies: [NO_CLAIM_REPLY] });
+
+    await idle(host.harness, "thr-1", "Which database should this use?");
+    await vi.waitFor(async () => {
+      expect(
+        itemsOf(await host.harness.behavior.callRpc("items_list", {})).length,
+      ).toBe(3);
+    });
+
+    expect(verifierSpawns(host.harness)).toEqual([]);
+    expect(host.harness.inspection.sdk.callsTo("threads.get")).toEqual([]);
+    expect(
+      itemsOf(await host.harness.behavior.callRpc("items_list", {})).every(
+        (item) => item.verification === "unverified",
+      ),
+    ).toBe(true);
+  });
+
+  it("then repeated idle extraction and the backfill never spawn a second verifier for the same claim", async () => {
+    const host = await load({
+      modelReplies: [CLAIM_REPLY, CLAIM_REPLY],
+      verifierReplies: [verdictJson("verified", "503 confirmed.")],
+    });
+
+    await idle(host.harness, "thr-1", "The staging health URL returns 503.");
+    await vi.waitFor(async () => {
+      expect(verifierSpawns(host.harness)).toHaveLength(1);
+    });
+    await vi.waitFor(async () => {
+      const find = itemsOf(
+        await host.harness.behavior.callRpc("items_list", {}),
+      ).find((item) => item.kind === "find");
+      expect(find?.verification).toBe("verified");
+    });
+
+    await idle(host.harness, "thr-1", "The staging health URL returns 503.");
+    await host.harness.behavior.runService("backfill").done;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(verifierSpawns(host.harness)).toHaveLength(1);
+    expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(3);
+  });
+
+  it("then the verifier thread's own idle is neither extracted nor checked again", async () => {
+    const host = await load({
+      modelReplies: [CLAIM_REPLY],
+      verifierReplies: [verdictJson("verified", "503 confirmed.")],
+    });
+    await idle(host.harness, "thr-1", "The staging health URL returns 503.");
+    await vi.waitFor(async () => {
+      expect(verifierSpawns(host.harness)).toHaveLength(1);
+    });
+    const spawnsBefore =
+      host.harness.inspection.sdk.callsTo("threads.spawn").length;
+
+    await host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({
+        id: "thr-verify-1",
+        projectId: "proj-1",
+        status: "idle",
+        visibility: "hidden",
+        originPluginId: "thread-inbox",
+      }),
+      lastAssistantText: "I checked the URL: 503.",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(host.harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(
+      spawnsBefore,
+    );
+    expect(verifierSpawns(host.harness)).toHaveLength(1);
+  });
+
+  it("then a malformed verifier answer leaves the item unverified rather than verified", async () => {
+    const host = await load({
+      modelReplies: [CLAIM_REPLY],
+      verifierReplies: ["I could not reach the host."],
+    });
+
+    await idle(host.harness, "thr-1", "The staging health URL returns 503.");
+
+    await vi.waitFor(() => {
+      expect(
+        host.harness.logEntries.some((entry) =>
+          entry.message.includes("no usable verdict"),
+        ),
+      ).toBe(true);
+    });
+    const find = itemsOf(
+      await host.harness.behavior.callRpc("items_list", {}),
+    ).find((item) => item.kind === "find");
+    expect(find?.verification).toBe("unverified");
+    expect(find?.verificationEvidence).toBeUndefined();
+    expect(find?.status).toBe("open");
+  });
+
+  it("then a restart finishes a claim a previous process left verifying", async () => {
+    const host = await load({
+      verifierReplies: [verdictJson("verified", "503 confirmed after restart.")],
+    });
+    const item = await host.store.createItem({
+      threadId: "thr-1",
+      kind: "find",
+      text: "The staging health URL returns 503.",
+      premise: "the staging health URL is broken",
+    });
+    await host.store.updateItem(item.id, { verification: "verifying" });
+
+    await host.harness.behavior.runService("verification").done;
+
+    const settled = await host.store.getItem(item.id);
+    expect(settled).toMatchObject({
+      status: "open",
+      verification: "verified",
+      verificationEvidence: "503 confirmed after restart.",
+    });
+    expect(verifierSpawns(host.harness)).toHaveLength(1);
   });
 });

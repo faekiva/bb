@@ -68,6 +68,7 @@ export const itemSchema = z.object({
   blocking: z.boolean(),
   premise: z.string().optional(),
   verification: verificationStateSchema,
+  verificationEvidence: z.string().optional(),
   status: itemStatusSchema,
   createdAt: isoInstant,
   updatedAt: isoInstant,
@@ -96,6 +97,7 @@ export const itemPatchSchema = z
     blocking: z.boolean(),
     premise: z.string(),
     verification: verificationStateSchema,
+    verificationEvidence: z.string(),
     lastSeenAt: isoInstant,
   })
   .partial();
