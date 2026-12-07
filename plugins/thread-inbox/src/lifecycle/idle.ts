@@ -24,11 +24,16 @@ export interface IdleEvent {
   lastAssistantText: string | null;
 }
 
+export interface VerificationLauncher {
+  start(): void;
+}
+
 export interface IdleHandlerDeps {
   pluginId: string;
   extraction: ExtractionDeps;
   log: { warn(message: string): void };
   notifications?: PushNotifier;
+  verification?: VerificationLauncher;
 }
 
 export type IdleOutcome = ExtractionOutcome & BlockerDeliveryResult;
@@ -74,6 +79,7 @@ export function createIdleHandler(deps: IdleHandlerDeps): IdleHandler {
         { id: thread.id, title: thread.title ?? null },
         outcome.newBlockers,
       );
+      deps.verification?.start();
       return { ...outcome, ...delivery };
     } catch (error: unknown) {
       deps.log.warn(
