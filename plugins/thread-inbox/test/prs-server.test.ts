@@ -52,7 +52,7 @@ const THREADS: readonly Threads[] = [
   },
 ];
 
-function environment(thread: Threads) {
+function environment(thread: Threads, branch: string) {
   return {
     id: thread.environmentId,
     name: "bb worktree",
@@ -62,7 +62,7 @@ function environment(thread: Threads) {
     additionalPaths: [],
     isGitRepo: true,
     isWorktree: true,
-    branchName: thread.branch,
+    branchName: branch,
     baseBranch: thread.defaultBranch,
     defaultBranch: thread.defaultBranch,
     mergeBaseBranch: null,
@@ -90,6 +90,7 @@ interface Fixture {
   plugin: ReturnType<typeof createFakePluginHost>;
   store: InboxStore;
   setup: Setup;
+  setBranches(branches: Record<string, string>): void;
   rpc<T>(method: string, input: unknown): Promise<T>;
   hostCalls(): readonly { method: string; input: unknown; hostId: string }[];
   forkCalls(): unknown[][];
@@ -114,6 +115,9 @@ async function load(): Promise<Fixture> {
     },
     problems: {},
   };
+  const branchOverrides: Record<string, string> = {};
+  const branchFor = (thread: Threads): string =>
+    branchOverrides[thread.threadId] ?? thread.branch;
   const host = createFakePluginHost({
     pluginId: "thread-inbox",
     sdk: {
@@ -144,7 +148,7 @@ async function load(): Promise<Fixture> {
             (found) => found.environmentId === environmentId,
           );
           if (thread === undefined) throw new Error("no such environment");
-          return environment(thread);
+          return environment(thread, branchFor(thread));
         },
         list: async () => [],
       },
@@ -173,6 +177,9 @@ async function load(): Promise<Fixture> {
     plugin: host,
     store,
     setup,
+    setBranches: (branches) => {
+      Object.assign(branchOverrides, branches);
+    },
     rpc: <T>(method: string, input: unknown) =>
       host.harness.behavior.callRpc(method, input) as Promise<T>,
     hostCalls: () => host.harness.experimental_hostRpcCalls,
@@ -415,5 +422,96 @@ describe("given the user presses Land on a PR item", () => {
       host.rpc("pr_action", { itemId: item.id, action: "land" }),
     ).rejects.toThrow(/only a pull request item/u);
     expect(host.forkCalls()).toEqual([]);
+  });
+});
+
+describe("given a pull request that merged after the checkout moved to main", () => {
+  it("then the stored pull request is re-read by its own branch and its item closes", async () => {
+    const host = await load();
+    await host.rpc("prs_list", { refresh: true });
+    host.setBranches({ "thr-forgejo": "main" });
+    host.setup.observations["bb/thread-triage-entei"] = observation({
+      state: "merged",
+    });
+
+    const listed = await host.rpc<Listed>("prs_list", { refresh: true });
+
+    expect(listed.pullRequests.map((entry) => entry.threadId)).toEqual([
+      "thr-github",
+    ]);
+    expect(
+      itemsOf(await host.rpc("items_list", { kinds: ["pr"] })).map(
+        (item) => item.pullRequest?.number,
+      ),
+    ).toEqual([21]);
+    expect(
+      eventsOf(await host.rpc("changelog_list", { kinds: ["pr-merged"] })),
+    ).toMatchObject([
+      {
+        threadId: "thr-forgejo",
+        reason:
+          "PR #12 merged: Add the PRs tab (https://mira.example.test/faekiva/monorepo/pulls/12)",
+      },
+    ]);
+  });
+
+  it("then a checkout it moved to another branch still gets its stored PR read and closed", async () => {
+    const host = await load();
+    await host.rpc("prs_list", { refresh: true });
+    host.setBranches({ "thr-forgejo": "another/branch" });
+    host.setup.observations["bb/thread-triage-entei"] = observation({
+      state: "closed",
+    });
+
+    await host.rpc("prs_list", { refresh: true });
+
+    const observed = host
+      .hostCalls()
+      .filter((call) => call.method === "observePullRequests")
+      .flatMap((call) => {
+        const input = call.input as {
+          targets: readonly { path: string; branch: string }[];
+        };
+        return input.targets.map((target) => target.branch);
+      });
+    expect(observed).toContain("bb/thread-triage-entei");
+    expect(observed).toContain("another/branch");
+    const closed = await host.store.listItems({ threadId: "thr-forgejo" });
+    expect(closed).toEqual([]);
+    expect(
+      eventsOf(await host.rpc("changelog_list", { kinds: ["pr-merged"] })),
+    ).toEqual([]);
+    expect(
+      eventsOf(await host.rpc("changelog_list", { kinds: ["item-closed"] })),
+    ).toMatchObject([
+      {
+        threadId: "thr-forgejo",
+        reason: "PR #12 was closed without merging: Add the PRs tab",
+      },
+    ]);
+  });
+
+  it("then a forge error on the stored branch leaves the item open, not merged", async () => {
+    const host = await load();
+    await host.rpc("prs_list", { refresh: true });
+    host.setBranches({ "thr-forgejo": "main" });
+    host.setup.observations["bb/thread-triage-entei"] = null;
+    host.setup.problems["bb/thread-triage-entei"] =
+      "Forgejo refused the pull request list (HTTP 503)";
+
+    const listed = await host.rpc<Listed>("prs_list", { refresh: true });
+
+    expect(listed.problems).toContainEqual({
+      threadId: "thr-forgejo",
+      problem: "Forgejo refused the pull request list (HTTP 503)",
+    });
+    expect(
+      itemsOf(await host.rpc("items_list", { kinds: ["pr"] })).map(
+        (item) => item.pullRequest?.number,
+      ),
+    ).toEqual([12, 21]);
+    expect(
+      eventsOf(await host.rpc("changelog_list", { kinds: ["pr-merged"] })),
+    ).toEqual([]);
   });
 });

@@ -35,16 +35,18 @@ async function getJson(
   token: string,
   what: string,
 ): Promise<unknown> {
-  const response = await deps.fetch(url, {
-    headers: {
-      authorization: `token ${token}`,
-      accept: "application/json",
-    },
-  }).catch((error: unknown) => {
-    throw new Error(
-      `Forgejo could not answer for ${what}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  });
+  const response = await deps
+    .fetch(url, {
+      headers: {
+        authorization: `token ${token}`,
+        accept: "application/json",
+      },
+    })
+    .catch((error: unknown) => {
+      throw new Error(
+        `Forgejo could not answer for ${what}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
   const text = await response.text();
   if (!response.ok) {
     throw new Error(
@@ -103,7 +105,8 @@ async function checksFor(
       "a pull request's checks",
     ),
   );
-  if (combined === null) return { total: 0, passing: 0, failing: [], pending: [] };
+  if (combined === null)
+    return { total: 0, passing: 0, failing: [], pending: [] };
   const seen = new Set<string>();
   const entries: { check: PrCheck; kind: CheckKind }[] = [];
   for (const raw of asArray(combined.statuses)) {
@@ -172,8 +175,7 @@ async function observationFor(
     );
   }
   const merged = getBoolean(pull, "merged") === true;
-  const state =
-    merged ? "merged" : isOpen(pull) ? "open" : ("closed" as const);
+  const state = merged ? "merged" : isOpen(pull) ? "open" : ("closed" as const);
   const open = state === "open";
   return prObservationSchema.parse({
     forge: "forgejo" as const,
@@ -190,6 +192,7 @@ async function observationFor(
       getBoolean(pull, "mergeable"),
       getBoolean(pull, "has_conflicts") === true,
     ),
+    mergeState: "unreported",
     checks: open
       ? await checksFor(deps, base, token, getString(head, "sha"))
       : { total: 0, passing: 0, failing: [], pending: [] },
@@ -219,7 +222,10 @@ export async function observeForgejoPullRequests(
   for (const branch of branches) {
     const pull = pickForBranch(pulls, branch);
     if (pull === undefined) continue;
-    found.set(branch, await observationFor(deps, base, token, repo, pull, branch));
+    found.set(
+      branch,
+      await observationFor(deps, base, token, repo, pull, branch),
+    );
   }
   return found;
 }
