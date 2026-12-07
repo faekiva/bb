@@ -68,6 +68,7 @@ describe("given open threads that predate the plugin", () => {
       extracted: 2,
       created: 2,
       closed: 0,
+      questions: 0,
       skipped: 1,
       failed: 0,
     });
