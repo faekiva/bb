@@ -14,9 +14,12 @@ import {
 import { ItemRow } from "../ui/item-row.js";
 import { PrsList } from "../ui/pr-list.js";
 import { PANEL_PATH, parseInboxRoute, threadSubPath } from "../ui/route.js";
+import { PressButton } from "../ui/press-button.js";
+import { HeldThreads, ShelfAsks } from "../ui/sweep-list.js";
 import { type AnswerActions, useAnswerActions } from "../ui/use-answers.js";
 import { type FilingActions, useFilingActions } from "../ui/use-filing.js";
 import { useInboxSnapshot } from "../ui/use-inbox.js";
+import { type ThreadActions, useThreadActions } from "../ui/use-press.js";
 import { ThreadView } from "./thread-view.js";
 
 type InboxTab = "inbox" | "shelved" | "changelog" | "prs";
@@ -33,6 +36,7 @@ function InboxTabs() {
   const snapshot = useInboxSnapshot();
   const answers = useAnswerActions(snapshot.pending, snapshot.refetch);
   const filing = useFilingActions(snapshot.destinations, snapshot.refetch);
+  const actions = useThreadActions(snapshot.refetch);
   const navigate = useBbNavigate();
   const [tab, setTab] = useState<InboxTab>("inbox");
 
@@ -62,6 +66,15 @@ function InboxTabs() {
   const shelved = useMemo(
     () => shelvedGroups(snapshot.threads, snapshot.items),
     [snapshot.items, snapshot.threads],
+  );
+  const offerThreadIds = useMemo(
+    () =>
+      new Set(
+        snapshot.items
+          .filter((item) => item.kind === "offer")
+          .map((item) => item.threadId),
+      ),
+    [snapshot.items],
   );
 
   return (
@@ -107,17 +120,37 @@ function InboxTabs() {
               {snapshot.error ?? "The inbox could not be loaded."}
             </p>
           ) : null}
+          {actions.error === null ? null : (
+            <p role="alert" className="text-xs text-destructive">
+              {actions.error}
+            </p>
+          )}
           {snapshot.status === "ready" ? (
             <>
+              <ShelfAsks
+                resurfacing={snapshot.resurfacing}
+                actions={actions}
+                onOpenThreadInbox={openThreadInbox}
+              />
               {tab === "inbox" ? (
-                <InboxKinds
-                  groups={groups}
-                  threadNames={threadNames}
-                  answers={answers}
-                  filing={filing}
-                  onOpenThread={openThread}
-                  onOpenThreadInbox={openThreadInbox}
-                />
+                <>
+                  <HeldThreads
+                    held={snapshot.held}
+                    threadNames={threadNames}
+                    offerThreadIds={offerThreadIds}
+                    actions={actions}
+                    onOpenThreadInbox={openThreadInbox}
+                  />
+                  <InboxKinds
+                    groups={groups}
+                    threadNames={threadNames}
+                    answers={answers}
+                    filing={filing}
+                    actions={actions}
+                    onOpenThread={openThread}
+                    onOpenThreadInbox={openThreadInbox}
+                  />
+                </>
               ) : null}
               {tab === "prs" ? (
                 <PrsList
@@ -131,6 +164,7 @@ function InboxTabs() {
                   threadNames={threadNames}
                   answers={answers}
                   filing={filing}
+                  actions={actions}
                   onOpenThread={openThread}
                   onOpenThreadInbox={openThreadInbox}
                 />
@@ -139,6 +173,7 @@ function InboxTabs() {
                 <ChangelogList
                   events={snapshot.events}
                   threadNames={threadNames}
+                  actions={actions}
                   onOpenThreadInbox={openThreadInbox}
                 />
               ) : null}
@@ -154,6 +189,7 @@ interface GroupProps {
   threadNames: ReadonlyMap<string, string>;
   answers: AnswerActions;
   filing: FilingActions;
+  actions: ThreadActions;
   onOpenThread: (threadId: string) => void;
   onOpenThreadInbox: (threadId: string) => void;
 }
@@ -163,6 +199,7 @@ function InboxKinds({
   threadNames,
   answers,
   filing,
+  actions,
   onOpenThread,
   onOpenThreadInbox,
 }: GroupProps & { groups: ReturnType<typeof groupByKind> }) {
@@ -205,6 +242,7 @@ function ShelvedThreads({
   threadNames,
   answers,
   filing,
+  actions,
   onOpenThread,
   onOpenThreadInbox,
 }: GroupProps & { groups: ReturnType<typeof shelvedGroups> }) {
@@ -235,6 +273,20 @@ function ShelvedThreads({
                 {statusLine(group.items)}
               </span>
             )}
+            <PressButton
+              threadId={group.thread.id}
+              action="unshelve"
+              label="Unshelve"
+              hint="Put it back in the Inbox now."
+              actions={actions}
+            />
+            <PressButton
+              threadId={group.thread.id}
+              action="archive"
+              label="Archive"
+              hint="Archive this thread and every thread under it, closing what it was waiting on."
+              actions={actions}
+            />
           </div>
           {group.items.length === 0 ? null : (
             <ul className="space-y-1.5">
