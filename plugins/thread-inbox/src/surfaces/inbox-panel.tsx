@@ -13,6 +13,7 @@ import {
 } from "../ui/inbox-data.js";
 import { ItemRow } from "../ui/item-row.js";
 import { PANEL_PATH, parseInboxRoute, threadSubPath } from "../ui/route.js";
+import { type AnswerActions, useAnswerActions } from "../ui/use-answers.js";
 import { useInboxSnapshot } from "../ui/use-inbox.js";
 import { ThreadView } from "./thread-view.js";
 
@@ -28,6 +29,7 @@ export function InboxPanel({ subPath }: PluginNavPanelProps) {
 
 function InboxTabs() {
   const snapshot = useInboxSnapshot();
+  const answers = useAnswerActions(snapshot.pending, snapshot.refetch);
   const navigate = useBbNavigate();
   const [tab, setTab] = useState<InboxTab>("inbox");
 
@@ -101,6 +103,7 @@ function InboxTabs() {
                 <InboxKinds
                   groups={groups}
                   threadNames={threadNames}
+                  answers={answers}
                   onOpenThread={openThread}
                   onOpenThreadInbox={openThreadInbox}
                 />
@@ -109,6 +112,7 @@ function InboxTabs() {
                 <ShelvedThreads
                   groups={shelved}
                   threadNames={threadNames}
+                  answers={answers}
                   onOpenThread={openThread}
                   onOpenThreadInbox={openThreadInbox}
                 />
@@ -130,6 +134,7 @@ function InboxTabs() {
 
 interface GroupProps {
   threadNames: ReadonlyMap<string, string>;
+  answers: AnswerActions;
   onOpenThread: (threadId: string) => void;
   onOpenThreadInbox: (threadId: string) => void;
 }
@@ -137,6 +142,7 @@ interface GroupProps {
 function InboxKinds({
   groups,
   threadNames,
+  answers,
   onOpenThread,
   onOpenThreadInbox,
 }: GroupProps & { groups: ReturnType<typeof groupByKind> }) {
@@ -161,6 +167,7 @@ function InboxKinds({
                 key={item.id}
                 item={item}
                 thread={threadNames.get(item.threadId) ?? item.threadId}
+                answers={answers}
                 onOpenThread={onOpenThread}
                 onOpenThreadInbox={onOpenThreadInbox}
               />
@@ -175,6 +182,7 @@ function InboxKinds({
 function ShelvedThreads({
   groups,
   threadNames,
+  answers,
   onOpenThread,
   onOpenThreadInbox,
 }: GroupProps & { groups: ReturnType<typeof shelvedGroups> }) {
@@ -213,6 +221,7 @@ function ShelvedThreads({
                   key={item.id}
                   item={item}
                   showKind
+                  answers={answers}
                   onOpenThread={onOpenThread}
                   onOpenThreadInbox={onOpenThreadInbox}
                 />
