@@ -1,4 +1,7 @@
-import { type BbPluginApi } from "@get-bb/plugin-sdk";
+import {
+  experimental_PluginRpcRefusal,
+  type BbPluginApi,
+} from "@get-bb/plugin-sdk";
 import { createSdkAnswerDelivery } from "./src/answers/delivery.js";
 import { createAnswerQueue } from "./src/answers/queue.js";
 import { INBOX_CHANNEL } from "./src/channels.js";
@@ -33,7 +36,22 @@ import {
   readSubstrateDir,
   settingsDescriptors,
 } from "./src/settings.js";
-import { hasRunBackfill, markBackfillRan } from "./src/store/kv.js";
+import { createSweepFacts, createWorkspaceReader } from "./src/sweep/facts.js";
+import { createGitHostClient } from "./src/sweep/git.js";
+import { createModelHeldReasons } from "./src/sweep/held.js";
+import { createSdkLaterThreads } from "./src/sweep/later.js";
+import { createThreadPress } from "./src/sweep/press.js";
+import { createShelfState } from "./src/sweep/shelf.js";
+import { createModelStaleJudge } from "./src/sweep/stale.js";
+import { createSweep } from "./src/sweep/sweep.js";
+import { createSdkLiveThreads } from "./src/sweep/threads.js";
+import { PressError } from "./src/sweep/types.js";
+import {
+  hasRunBackfill,
+  markBackfillRan,
+  readSweepState,
+  writeSweepState,
+} from "./src/store/kv.js";
 import { openPluginStorage } from "./src/store/plugin-storage.js";
 import { createSdkThreadSource } from "./src/threads.js";
 import { createSdkVerifierThreads } from "./src/verification/threads.js";
@@ -43,6 +61,16 @@ export default async function plugin(bb: BbPluginApi) {
   const store = openPluginStorage(bb);
   const focus = createFocusRegistry();
   const settings = bb.settings.define(settingsDescriptors);
+
+  const shelf = createShelfState({
+    store,
+    state: {
+      read: () => readSweepState(bb),
+      write: (next) => writeSweepState(bb, next),
+    },
+  });
+  const shelvedIds = async (): Promise<ReadonlySet<string>> =>
+    new Set((await shelf.shelved(new Map())).keys());
 
   const notifications = createPushNotifier(bb);
   const threadTitles = createSdkThreadTitles(bb);
@@ -61,10 +89,12 @@ export default async function plugin(bb: BbPluginApi) {
       model: async () => (await readExtractionModels(settings)).unfocused,
     }),
     log: bb.log,
+    shelved: shelvedIds,
     pushes: createVerifiedPushes({
       store,
       notify: notifications,
       log: bb.log,
+      shelved: shelvedIds,
       threadTitle: (threadId) => threadTitles.title(threadId),
     }),
     changed: () => {
@@ -155,8 +185,62 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
+  const publishInbox = (): void => {
+    bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
+  };
+
+  const liveThreads = createSdkLiveThreads(bb, bb.pluginId);
+  const git = createGitHostClient(bb);
+  const workspacesInGit = createWorkspaceReader({
+    workspaces,
+    git,
+    log: bb.log,
+  });
+  const sweepModel = createThreadModelClient(bb, {
+    title: "thread-inbox sweep",
+    purpose: "thread-inbox-sweep",
+  });
+  const sweep = createSweep({
+    store,
+    live: liveThreads,
+    shelf,
+    facts: createSweepFacts({
+      reader: workspacesInGit,
+      git,
+      later: createSdkLaterThreads(bb),
+      store,
+      log: bb.log,
+    }),
+    workspace: workspacesInGit,
+    stale: createModelStaleJudge({
+      model: sweepModel,
+      models: () => readExtractionModels(settings),
+      log: bb.log,
+    }),
+    held: createModelHeldReasons({
+      model: sweepModel,
+      models: () => readExtractionModels(settings),
+      log: bb.log,
+    }),
+    log: bb.log,
+    changed: publishInbox,
+  });
+  const press = createThreadPress({
+    store,
+    threads: liveThreads,
+    shelf,
+    log: bb.log,
+    onUnshelved: () => {
+      verification.start();
+    },
+    changed: publishInbox,
+  });
+
   bb.events.on("thread.idle", async ({ thread, lastAssistantText }) => {
-    await idle({ thread, lastAssistantText });
+    const shelved = await shelf.shelved(new Map()).catch(() => null);
+    if (shelved === null || !shelved.has(thread.id)) {
+      await idle({ thread, lastAssistantText });
+    }
     bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
   });
 
@@ -200,6 +284,21 @@ export default async function plugin(bb: BbPluginApi) {
     find_file: async (input) => toJson({ filed: await filing.file(input) }),
     prs_list: async (query) => toJson(await pullRequests.list(query)),
     pr_action: async (input) => toJson(await prActions.press(input)),
+    sweep_state: async () => {
+      const state = await readSweepState(bb);
+      return toJson({
+        ranAt: state.ranAt,
+        held: state.held,
+        resurfacing: state.resurfacing,
+      });
+    },
+    thread_press: async (input) => {
+      try {
+        return toJson(await press.press(input));
+      } catch (error: unknown) {
+        throw refusalFor(error);
+      }
+    },
   });
 
   const backfill = createBackfill({
@@ -248,5 +347,23 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
+  bb.background.schedule("daily-sweep", "17 4 * * *", async () => {
+    const report = await sweep.run();
+    bb.log.info(
+      `thread-inbox sweep: closed ${String(report.staleClosed)} stale item${report.staleClosed === 1 ? "" : "s"}, archived ${String(report.archived.length)} thread${report.archived.length === 1 ? "" : "s"}, held ${String(report.held.length)}, resurfaced ${String(report.resurfaced.length)}`,
+    );
+  });
+
   bb.log.info("thread-inbox ready");
+}
+
+function refusalFor(error: unknown): unknown {
+  if (!(error instanceof PressError)) return error;
+  const code =
+    error.code === "thread-missing"
+      ? "not_found"
+      : error.code === "nothing-to-nudge"
+        ? "invalid"
+        : "conflict";
+  return new experimental_PluginRpcRefusal({ code, message: error.message });
 }
