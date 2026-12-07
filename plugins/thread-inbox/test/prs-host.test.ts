@@ -514,3 +514,226 @@ describe("given a branch or remote that cannot be used safely", () => {
     expect(output.results[0].problem).toContain("not a git repository");
   });
 });
+
+describe("given a reused Forgejo branch whose older pull request merged", () => {
+  it("then the stored number is read directly instead of being masked by the newer PR", async () => {
+    const calls: Call[] = [];
+    const { harness } = entryFor({
+      contents: {
+        [CREDENTIALS]: `https://kiva:${TOKEN}@mira.example.test\n`,
+      },
+      results: forgejoRepo(),
+      fetch: forgejoFetch(
+        {
+          [PULLS]: () =>
+            json([
+              pull({
+                number: 13,
+                html_url: "https://mira.example.test/faekiva/monorepo/pulls/13",
+                title: "Newer PR on the reused branch",
+                head: { ref: "feature/reused", sha: "def456" },
+              }),
+            ]),
+          "/pulls/12": () =>
+            json(
+              pull({
+                state: "closed",
+                merged: true,
+                mergeable: false,
+                head: { ref: "feature/reused" },
+              }),
+            ),
+          "/commits/": () => json({ state: "success", statuses: [] }),
+          "/reviews": () => json([]),
+        },
+        calls,
+      ),
+    });
+
+    const output = await harness.experimental_call("observePullRequests", {
+      targets: [
+        { path: "/repo", branch: "feature/reused" },
+        { path: "/repo", branch: "feature/reused", number: 12 },
+      ],
+    });
+
+    expect(output.results[0]).toMatchObject({
+      branch: "feature/reused",
+      number: null,
+      pr: { number: 13, state: "open" },
+      problem: null,
+    });
+    expect(output.results[1]).toMatchObject({
+      branch: "feature/reused",
+      number: 12,
+      pr: { number: 12, state: "merged", branch: "feature/reused" },
+      problem: null,
+    });
+    expect(calls.map((call) => call.url)).toContain(
+      "https://mira.example.test/api/v1/repos/faekiva/monorepo/pulls/12",
+    );
+  });
+
+  it("then a number Forgejo answers 404 for reads as no pull request", async () => {
+    const { harness } = entryFor({
+      contents: {
+        [CREDENTIALS]: `https://kiva:${TOKEN}@mira.example.test\n`,
+      },
+      results: forgejoRepo(),
+      fetch: forgejoFetch(
+        {
+          "/pulls/12": () => json({ message: "not found" }, 404),
+        },
+        [],
+      ),
+    });
+
+    const output = await harness.experimental_call("observePullRequests", {
+      targets: [{ path: "/repo", branch: "feature/reused", number: 12 }],
+    });
+
+    expect(output.results[0]).toMatchObject({
+      number: 12,
+      pr: null,
+      problem: null,
+    });
+  });
+});
+
+describe("given a reused GitHub branch whose older pull request merged", () => {
+  const GH_VIEW_12 = [
+    "gh",
+    "pr",
+    "view",
+    "12",
+    "--repo",
+    "faekiva/bb",
+    "--json",
+    "number,title,state,url,isDraft,headRefName,baseRefName,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup",
+  ].join(" ");
+  const GH_LIST = [
+    "gh",
+    "pr",
+    "list",
+    "--repo",
+    "faekiva/bb",
+    "--head",
+    "feature/reused",
+    "--state",
+    "all",
+    "--limit",
+    "20",
+    "--json",
+    "number,title,state,url,isDraft,headRefName,baseRefName,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup",
+  ].join(" ");
+
+  it("then gh is asked for the stored number itself, not only the branch", async () => {
+    const { harness, calls } = entryFor({
+      results: {
+        "git rev-parse --show-toplevel": {
+          code: 0,
+          stdout: "/code/bb\n",
+          stderr: "",
+        },
+        "git remote get-url origin": {
+          code: 0,
+          stdout: "https://github.com/faekiva/bb.git\n",
+          stderr: "",
+        },
+        [GH_LIST]: {
+          code: 0,
+          stdout: JSON.stringify([
+            {
+              number: 13,
+              title: "Newer PR",
+              state: "OPEN",
+              url: "https://github.com/faekiva/bb/pull/13",
+              isDraft: false,
+              headRefName: "feature/reused",
+              baseRefName: "main",
+              mergeable: "MERGEABLE",
+              mergeStateStatus: "CLEAN",
+              reviewDecision: null,
+              statusCheckRollup: [],
+            },
+          ]),
+          stderr: "",
+        },
+        [GH_VIEW_12]: {
+          code: 0,
+          stdout: JSON.stringify({
+            number: 12,
+            title: "Old PR",
+            state: "MERGED",
+            url: "https://github.com/faekiva/bb/pull/12",
+            isDraft: false,
+            headRefName: "feature/reused",
+            baseRefName: "main",
+            mergeable: "UNKNOWN",
+            mergeStateStatus: "UNKNOWN",
+            reviewDecision: null,
+            statusCheckRollup: [],
+          }),
+          stderr: "",
+        },
+      },
+    });
+
+    const output = await harness.experimental_call("observePullRequests", {
+      targets: [
+        { path: "/code/bb", branch: "feature/reused" },
+        { path: "/code/bb", branch: "feature/reused", number: 12 },
+      ],
+    });
+
+    expect(output.results[0]).toMatchObject({
+      number: null,
+      pr: { number: 13, state: "open" },
+    });
+    expect(output.results[1]).toMatchObject({
+      number: 12,
+      pr: { number: 12, state: "merged", branch: "feature/reused" },
+    });
+    expect(calls.map((call) => call.argv)).toEqual([
+      ["git", "rev-parse", "--show-toplevel"],
+      ["git", "remote", "get-url", "origin"],
+      ["git", "rev-parse", "--show-toplevel"],
+      ["git", "remote", "get-url", "origin"],
+      GH_LIST.split(" "),
+      GH_VIEW_12.split(" "),
+    ]);
+  });
+
+  it("then a number gh cannot resolve reads as no pull request", async () => {
+    const { harness } = entryFor({
+      results: {
+        "git rev-parse --show-toplevel": {
+          code: 0,
+          stdout: "/code/bb\n",
+          stderr: "",
+        },
+        "git remote get-url origin": {
+          code: 0,
+          stdout: "https://github.com/faekiva/bb.git\n",
+          stderr: "",
+        },
+        [GH_VIEW_12]: {
+          code: 1,
+          stdout: "",
+          stderr:
+            "GraphQL: Could not resolve to a PullRequest with the number of 12.\n",
+        },
+      },
+    });
+
+    const output = await harness.experimental_call("observePullRequests", {
+      targets: [{ path: "/code/bb", branch: "feature/reused", number: 12 }],
+    });
+
+    expect(output.results[0]).toMatchObject({
+      number: 12,
+      pr: null,
+      problem: null,
+    });
+  });
+});

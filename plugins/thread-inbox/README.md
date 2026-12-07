@@ -267,9 +267,11 @@ before it can land.
   mergeability yet, or a draft; ready means every check passed, the branch
   merges cleanly and no change was requested. Reasons name the checks
   (`2 checks are failing (lint, unit) and 1 more`) rather than colouring a row,
-  and GitHub's merge-state signal is kept (`dirty`, `blocked`, `behind`,
-  `unstable`, `has-hooks`, `unknown`, `clean`, and `unreported` for Forgejo)
-  so a non-clean state can never read as ready.
+  and GitHub's merge-state signal is kept as a reason of its own without
+  guessing the cause: `blocked` says only that the forge reports the merge
+  blocked, `behind` says the base moved ahead, `unstable`/`unknown` wait,
+  `dirty` is a conflict, `has-hooks` is GitHub's mergeable-with-hooks state and
+  adds nothing, and Forgejo reports `unreported`.
 - **One item per thread branch.** A live pull request becomes a `pr` item whose
   text is `PR #12 on Forgejo: <title>` and whose detail is the state line the
   Inbox also shows. The first refresh creates it; later refreshes update that
@@ -280,11 +282,14 @@ before it can land.
   as an open item for archive safety; a merged one closes `handled` with a
   `pr-merged` changelog event naming the merge, and one closed without merging
   closes `moot`. Both are idempotent, so a refresh never repeats the event.
-- **Linked pull requests are re-read even when the checkout moved.** A refresh
-  also asks about every open PR item's stored branch, so a merge followed by a
-  switch to `main` (or to another branch) still closes the item. Absence is
-  never read as a merge: a forge error or a branch missing from its listing
-  leaves the item open and reports the problem.
+- **Linked pull requests are re-read by identity, even when the checkout moved.**
+  A refresh also asks the forge about every open PR item's stored
+  forge/repo/number — not just its branch — so a merge followed by a switch to
+  `main` (or to another branch) still closes the item, and a newer PR on a
+  reused branch cannot mask the older stored one. Shelved threads are excluded
+  before that pass, so shelving stops both the workspace and forge reads until
+  unshelve. Absence is never read as a merge: a forge error, or a number the
+  forge no longer answers for, leaves the item open and reports the problem.
 - **Three actions, each a press.** _Fix check_, _Resolve conflicts_ and _Land_
   each fork exactly one child thread from the pull request's own thread, with a
   brief carrying the URL, branch and base, the current state, the checkout,
