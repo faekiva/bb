@@ -179,7 +179,11 @@ describe("given blockers to deliver", () => {
       ],
     );
 
-    expect(result).toEqual({ notified: 1, notifyFailed: 1 });
+    expect(result).toEqual({
+      notified: 1,
+      notifyFailed: 1,
+      awaitingVerification: [],
+    });
     expect(notifier.notifications.map((entry) => entry.itemId)).toEqual([
       "item-1",
       "item-2",
@@ -203,7 +207,51 @@ describe("given blockers to deliver", () => {
       ],
     );
 
-    expect(result).toEqual({ notified: 0, notifyFailed: 0 });
+    expect(result).toEqual({
+      notified: 0,
+      notifyFailed: 0,
+      awaitingVerification: [],
+    });
+  });
+
+  it("then a blocker resting on a claim is held for its check instead of being sent", async () => {
+    const notifier = createFakeNotifier();
+    const warnings: string[] = [];
+
+    const result = await notifyBlockers(
+      { notify: notifier, log: { warn: (message) => warnings.push(message) } },
+      { id: "thr-1", title: "Migrate the store" },
+      [
+        {
+          itemId: "item-1",
+          threadId: "thr-1",
+          kind: "ask",
+          text: "Which database?",
+        },
+        {
+          itemId: "item-2",
+          threadId: "thr-1",
+          kind: "ask",
+          text: "I can't continue until the staging health URL is back.",
+          premise: "the staging health URL is broken",
+        },
+      ],
+    );
+
+    expect(notifier.notifications.map((entry) => entry.itemId)).toEqual([
+      "item-1",
+    ]);
+    expect(result.notified).toBe(1);
+    expect(result.awaitingVerification).toEqual([
+      {
+        itemId: "item-2",
+        threadId: "thr-1",
+        kind: "ask",
+        text: "I can't continue until the staging health URL is back.",
+        premise: "the staging health URL is broken",
+      },
+    ]);
+    expect(warnings).toEqual([]);
   });
 });
 
