@@ -9,12 +9,17 @@ import {
   getBoolean,
   getNumber,
   getString,
+  mergeStateOf,
   mergeabilityOf,
   reviewFromGithub,
   snippet,
   tallyChecks,
 } from "./forge.js";
-import { type PrCheck, type PrObservation, prObservationSchema } from "../types.js";
+import {
+  type PrCheck,
+  type PrObservation,
+  prObservationSchema,
+} from "../types.js";
 
 export interface GithubRepo {
   readonly host: string;
@@ -68,7 +73,9 @@ function observationFor(
 ): PrObservation {
   const pull = asObject(raw);
   if (pull === null) {
-    throw new Error(`GitHub described the pull request for ${branch} as not an object`);
+    throw new Error(
+      `GitHub described the pull request for ${branch} as not an object`,
+    );
   }
   const number = getNumber(pull, "number");
   const url = getString(pull, "url");
@@ -95,7 +102,11 @@ function observationFor(
     url,
     title: getString(pull, "title") ?? `#${String(number)}`,
     state:
-      stateRaw === "MERGED" ? "merged" : stateRaw === "OPEN" ? "open" : "closed",
+      stateRaw === "MERGED"
+        ? "merged"
+        : stateRaw === "OPEN"
+          ? "open"
+          : "closed",
     draft: getBoolean(pull, "isDraft") === true,
     branch,
     baseBranch,
@@ -107,6 +118,7 @@ function observationFor(
           : null,
       mergeState === "DIRTY",
     ),
+    mergeState: mergeStateOf(mergeState),
     checks: checksFromRollup(pull.statusCheckRollup),
     review: reviewFromGithub(getString(pull, "reviewDecision")),
   });
@@ -125,8 +137,9 @@ function pick(
         getString(pull, "headRefName") === null,
     );
   return (
-    objects.find((pull) => getString(pull, "state")?.toUpperCase() === "OPEN") ??
-    objects[0]
+    objects.find(
+      (pull) => getString(pull, "state")?.toUpperCase() === "OPEN",
+    ) ?? objects[0]
   );
 }
 

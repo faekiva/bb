@@ -55,6 +55,7 @@ const ENTRIES = [
       branch: "bb/thread-triage-entei",
       baseBranch: "main",
       mergeability: "conflicting",
+      mergeState: "dirty",
       checks: {
         total: 3,
         passing: 1,
@@ -83,6 +84,7 @@ const ENTRIES = [
       branch: "fix/gate",
       baseBranch: "main",
       mergeability: "mergeable",
+      mergeState: "clean",
       checks: { total: 2, passing: 2, failing: [], pending: [] },
       review: "approved",
     },
@@ -110,6 +112,7 @@ const ENTRIES = [
       branch: "docs/runbook",
       baseBranch: "main",
       mergeability: "mergeable",
+      mergeState: "clean",
       checks: {
         total: 2,
         passing: 0,
