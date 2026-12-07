@@ -38,6 +38,15 @@ interface Cached extends PrRefreshResult {
   readonly at: number;
 }
 
+function identityKey(
+  forge: string,
+  host: string,
+  repo: string,
+  number: number,
+): string {
+  return `${forge}\u0000${host.toLowerCase()}\u0000${repo.toLowerCase()}\u0000${String(number)}`;
+}
+
 function foundKey(entry: FoundPullRequest): string {
   const pr = entry.pr;
   return `${entry.threadId}\u0000${pr.forge}\u0000${pr.host}\u0000${pr.repo}\u0000${String(pr.number)}\u0000${pr.branch}`;
@@ -66,13 +75,36 @@ export function createPrRefresher(deps: PrRefreshDeps): PrRefresher {
 
   const run = async (): Promise<PrRefreshResult> => {
     const threads = await deps.threads();
+    const unshelved = new Set(
+      threads.filter((thread) => !thread.shelved).map((thread) => thread.id),
+    );
     const scan = await deps.discover(threads);
-    const linked = await deps.linked();
-    const checked = new Set(
-      scan.checked.map((entry) => `${entry.threadId}\u0000${entry.branch}`),
+    const linked = (await deps.linked()).filter((entry) =>
+      unshelved.has(entry.threadId),
+    );
+    const observed = new Set(
+      scan.found.map((entry) =>
+        identityKey(
+          entry.pr.forge,
+          entry.pr.host,
+          entry.pr.repo,
+          entry.pr.number,
+        ),
+      ),
+    );
+    const problemThreads = new Set(
+      scan.problems.map((problem) => problem.threadId),
     );
     const outstanding = linked.filter(
-      (entry) => !checked.has(`${entry.threadId}\u0000${entry.ref.branch}`),
+      (entry) =>
+        !observed.has(
+          identityKey(
+            entry.ref.forge,
+            entry.ref.host,
+            entry.ref.repo,
+            entry.ref.number,
+          ),
+        ) && !problemThreads.has(entry.threadId),
     );
     const stored =
       outstanding.length === 0 ? null : await deps.discoverLinked(outstanding);

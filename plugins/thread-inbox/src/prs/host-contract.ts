@@ -4,6 +4,7 @@ import { prObservationSchema } from "./types.js";
 export const prTargetSchema = z.object({
   path: z.string().min(1),
   branch: z.string().min(1),
+  number: z.number().int().positive().optional(),
 });
 export type PrTarget = z.infer<typeof prTargetSchema>;
 
@@ -17,6 +18,7 @@ export type ObservePullRequestsInput = z.infer<
 export const observedPullRequestSchema = z.object({
   path: z.string().min(1),
   branch: z.string().min(1),
+  number: z.number().int().positive().nullable(),
   pr: prObservationSchema.nullable(),
   problem: z.string().min(1).nullable(),
 });
