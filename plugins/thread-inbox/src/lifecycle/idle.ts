@@ -9,6 +9,7 @@ import {
   notifyBlockers,
 } from "../notifications/deliver.js";
 import type { PushNotifier } from "../notifications/types.js";
+import { markAwaitingVerification } from "../notifications/verified.js";
 
 export interface IdleThread {
   id: string;
@@ -78,6 +79,10 @@ export function createIdleHandler(deps: IdleHandlerDeps): IdleHandler {
         { notify: deps.notifications, log: deps.log },
         { id: thread.id, title: thread.title ?? null },
         outcome.newBlockers,
+      );
+      await markAwaitingVerification(
+        { store: deps.extraction.store, log: deps.log },
+        delivery.awaitingVerification,
       );
       deps.verification?.start();
       return { ...outcome, ...delivery };
