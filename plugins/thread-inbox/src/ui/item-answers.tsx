@@ -80,51 +80,53 @@ export function ItemAnswers({ item, actions }: ItemAnswersProps) {
     <div className="mt-2 flex flex-col gap-2" data-item-answers={item.id}>
       {pending === undefined ? (
         <>
-          <ul className="flex flex-wrap gap-1.5">
-            {item.answers.map((answer, index) => {
-              const route = routes[index] ?? answer.route;
-              return (
-                <li
-                  key={`${answer.label}:${String(index)}`}
-                  data-answer-route={route}
-                  className="flex items-stretch overflow-hidden rounded-md border border-border-hairline"
-                >
-                  <button
-                    type="button"
-                    data-answer-press={answer.label}
-                    aria-label={`Press ${answer.label}`}
-                    title={answer.text}
-                    disabled={busy}
-                    onClick={() => {
-                      send(answer.text, route);
-                    }}
-                    className="flex flex-col items-start px-2 py-1 text-left text-xs text-foreground transition-colors hover:bg-state-hover focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60"
+          {item.answers.length === 0 ? null : (
+            <ul className="flex flex-wrap gap-1.5">
+              {item.answers.map((answer, index) => {
+                const route = routes[index] ?? answer.route;
+                return (
+                  <li
+                    key={`${answer.label}:${String(index)}`}
+                    data-answer-route={route}
+                    className="flex items-stretch overflow-hidden rounded-md border border-border-hairline"
                   >
-                    <span>{answer.label}</span>
-                    <span className="text-2xs text-muted-foreground">
-                      {routeLabel(route)}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Flip the route for ${answer.label}`}
-                    title="Send it the other way"
-                    disabled={busy}
-                    onClick={() => {
-                      flip(index, route);
-                    }}
-                    className="flex items-center border-l border-border-hairline px-1.5 text-subtle-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60"
-                  >
-                    <Icon
-                      name="ArrowUpDown"
-                      aria-hidden="true"
-                      className="size-3"
-                    />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+                    <button
+                      type="button"
+                      data-answer-press={answer.label}
+                      aria-label={`Press ${answer.label}`}
+                      title={answer.text}
+                      disabled={busy}
+                      onClick={() => {
+                        send(answer.text, route);
+                      }}
+                      className="flex flex-col items-start px-2 py-1 text-left text-xs text-foreground transition-colors hover:bg-state-hover focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60"
+                    >
+                      <span>{answer.label}</span>
+                      <span className="text-2xs text-muted-foreground">
+                        {routeLabel(route)}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Flip the route for ${answer.label}`}
+                      title="Send it the other way"
+                      disabled={busy}
+                      onClick={() => {
+                        flip(index, route);
+                      }}
+                      className="flex items-center border-l border-border-hairline px-1.5 text-subtle-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60"
+                    >
+                      <Icon
+                        name="ArrowUpDown"
+                        aria-hidden="true"
+                        className="size-3"
+                      />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
           <div className="flex flex-wrap items-end gap-1.5">
             <textarea
               aria-label="Answer in your own words"
@@ -188,21 +190,17 @@ export function ItemAnswers({ item, actions }: ItemAnswersProps) {
         </div>
       )}
 
-      {explanation === null ? null : (
-        <>
-          <button
-            type="button"
-            data-explain-toggle
-            onClick={() => {
-              setExplained((previous) => !previous);
-            }}
-            className="w-fit rounded-sm text-2xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
-          >
-            {explained ? "Hide explanation" : "Explain"}
-          </button>
-          {explained ? <ExplainPanel explanation={explanation} /> : null}
-        </>
-      )}
+      <button
+        type="button"
+        data-explain-toggle
+        onClick={() => {
+          setExplained((previous) => !previous);
+        }}
+        className="w-fit rounded-sm text-2xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        {explained ? "Hide explanation" : "Explain"}
+      </button>
+      {explained ? <ExplainPanel explanation={explanation} /> : null}
 
       {notice === null ? null : (
         <p role="status" className="text-2xs text-muted-foreground">
@@ -234,22 +232,28 @@ function ExplainPanel({ explanation }: { explanation: Explanation }) {
       <div>
         <dt className="text-subtle-foreground">What each answer sends:</dt>
         <dd>
-          <ul className="space-y-0.5">
-            {explanation.answers.map((answer, index) => (
-              <li
-                key={`${answer.label}:${String(index)}`}
-                data-explain-answer-route={answer.route}
-              >
-                <span className="text-foreground">{answer.label}</span>
-                <span>{" — "}</span>
-                <span>{answer.text}</span>
-                <span> </span>
-                <span className="text-subtle-foreground">
-                  ({routeLabel(answer.route).toLowerCase()})
-                </span>
-              </li>
-            ))}
-          </ul>
+          {explanation.answers.length === 0 ? (
+            <p data-explain-no-answers>
+              Its reply suggested no answer, so say it in your own words.
+            </p>
+          ) : (
+            <ul className="space-y-0.5">
+              {explanation.answers.map((answer, index) => (
+                <li
+                  key={`${answer.label}:${String(index)}`}
+                  data-explain-answer-route={answer.route}
+                >
+                  <span className="text-foreground">{answer.label}</span>
+                  <span>{" — "}</span>
+                  <span>{answer.text}</span>
+                  <span> </span>
+                  <span className="text-subtle-foreground">
+                    ({routeLabel(answer.route).toLowerCase()})
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </dd>
       </div>
     </dl>
