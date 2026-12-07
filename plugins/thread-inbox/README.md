@@ -13,7 +13,7 @@ next.
 |---|---|
 | `server.ts` | The bb backend factory. Wires the store, settings, focus registry, model client, events, rpc, and the one-shot backfill; keep it wiring only. |
 | `app.tsx` | The frontend entry. It registers the focus-reporting app-wide overlay (the backend has no focus event) and the Inbox nav panel with its sidebar and badge. |
-| `src/rpc.ts` | The wire contract (`items_list`, `threads_list`, `changelog_list`, `focus_report`, `answer_send`, `answer_undo`, `answers_pending`, `find_destinations`, `find_file`) and `toJson`, which drops unset optional fields because JSON has no `undefined`. |
+| `src/rpc.ts` | The wire contract (`items_list`, `threads_list`, `changelog_list`, `focus_report`, `answer_send`, `answer_undo`, `answers_pending`, `find_destinations`, `find_file`, `prs_list`, `pr_action`) and `toJson`, which drops unset optional fields because JSON has no `undefined`. |
 | `src/channels.ts` | The one realtime channel name (`thread-inbox`), shared by the backend publish and the frontend subscription. |
 | `src/read/inbox-threads.ts` | The read side of the pane: every open thread's id, display title and parent, plus which threads are shelved. |
 | `src/focus.ts` | The per-window focus registry and its report schema: one in-memory entry per window, `null` when a window leaves. |
@@ -33,7 +33,7 @@ next.
 | `src/verification/verdict.ts` | The lenient parse of a verifier's answer; anything without a `verified` / `refuted` / `inconclusive` verdict and evidence is not a verdict. |
 | `src/verification/threads.ts` | The bb SDK boundary: `threads.get` for the project, one hidden `threads.spawn`, wait, output, then archive and stop in `finally`. |
 | `src/verification/verify.ts` | The claim lifecycle: spinner (`verifying`), then a verified check with its evidence, or a dismissal with the check in the changelog; exactly one verifier per claim and bounded retries. |
-| `host.ts` | The plugin's host entry: the machine-local half of filing a Find. Wiring only — `filingHostEntry(liveFilingHostDeps)` in `src/filing/host/`. |
+| `host.ts` | The plugin's host entry: the machine-local half of filing a Find and of reading pull requests. Wiring only — `filingHostHandlers` / `prHostHandlers` in `src/filing/host/` and `src/prs/host/`, over the same `FilingHostDeps`. |
 | `src/filing/types.ts` | The destination shapes (`plan`, `no-plan`, `forge`, `unavailable`), what a filed Find returns, and the two rpc schemas. |
 | `src/filing/resolve.ts` | The one decision: which plan node a Find names, `no plan`, or a forge issue, and why. Pure — no host, no store, no writes. |
 | `src/filing/text.ts` | The task title, the issue body, and the one sentence that says where a filed Find landed. |
@@ -46,6 +46,20 @@ next.
 | `src/filing/host/plan-files.ts` | Finding the checkout (`.agents/plans` + `apps/workflow-substrate`) and the plans/nodes it holds. |
 | `src/filing/host/remote.ts` | A remote URL → forge (`github.com` or a self-hosted Forgejo) and `owner/repo`, with the host and path validated to exactly those two safe segments. |
 | `src/filing/host/live.ts` | The real effects: `node:fs`, the SDK's output-only child process runner, `fetch`. |
+| `src/prs/types.ts` | The normalized observation (`state`, `mergeability`, `checks`, `review`), the `blocked` / `ready` / `waiting` phase, the three actions, the `prs_list` / `pr_action` schemas, and `PrError`. |
+| `src/prs/classify.ts` | The pure decision: which phase a pull request is in, what stops it in content terms, and which actions can help. No store, no forge, no writes. |
+| `src/prs/text.ts` | The item's one-line title and state, and the child thread's brief per action. |
+| `src/prs/discover.ts` | Every open, unshelved thread's branch: which checkout it is on, the branch that is not its default, and one host call per machine with those targets. |
+| `src/prs/reconcile.ts` | Live observations → items: create one, update it in place, adopt an extraction-written PR item instead of duplicating it, close a merged one with `pr-merged` evidence. |
+| `src/prs/refresh.ts` | Threads → discover → reconcile, cached for 30 seconds, one refresh in flight, publishing only when an item changed. |
+| `src/prs/actions.ts` | The press: refuse a non-open or non-PR item, build the brief from the item's own state, fork exactly one child thread, record `child-started`. |
+| `src/prs/delivery.ts` | The bb SDK boundary for those actions: `threads.fork` from the item's thread. |
+| `src/prs/host-contract.ts` | The host rpc contract for pull requests (`observePullRequests` over `{path, branch}` targets). |
+| `src/prs/host-client.ts` | The server's client over that contract, with its timeout. |
+| `src/prs/host/entry.ts` | The machine-local handler: group targets by repository, name the repo from `git`, then one forge read per repository. |
+| `src/prs/host/forgejo.ts` | The Forgejo read: the repo's pull request list at the branch, the head commit's combined status, and the reviews. |
+| `src/prs/host/github.ts` | The GitHub read: `gh pr list --head <branch> --state all --json …`, whose rollup and review decision come in the same answer. |
+| `src/prs/host/forge.ts` | What both forges share: branch-name safety, JSON narrowing, check/review/mergeability normalization. |
 
 | `src/json.ts` | The shared "find the JSON object in a model's answer" helper both the extraction and verdict parsers use. |
 | `src/threads.ts` | The `ThreadSource` over `bb.sdk.threads` (paged open threads, latest reply). |
@@ -53,7 +67,7 @@ next.
 | `src/store/plugin-storage.ts` | The SQLite backend on `bb.storage`, its append-only `MIGRATIONS`, and `openPluginStorage(bb)`. |
 | `src/store/kv.ts` | The only module that touches `bb.storage.kv`: the `backfill:v1` marker that makes the backfill run once. |
 | `src/store/memory.ts` | The in-memory backend. |
-| `src/surfaces/inbox-panel.tsx` | The nav panel: Inbox, Shelved and Changelog tabs, and the router from a panel subPath to a thread's own view. |
+| `src/surfaces/inbox-panel.tsx` | The nav panel: Inbox, PRs, Shelved and Changelog tabs, and the router from a panel subPath to a thread's own view. |
 | `src/surfaces/thread-view.tsx` | One thread's view: its own items and every descendant's, nested by child. |
 | `src/surfaces/inbox-sidebar.tsx` | The panel's sidebar: the thread tree of everything with open items, nested by child. |
 | `src/ui/inbox-data.ts` | The pure grouping: by kind, by child (any depth), the shelved partition, subtree counts, the thread's one-line Status, and verification state labels. |
@@ -63,6 +77,8 @@ next.
 | `src/ui/filing.ts` | The pure button copy: the `File it` label, the destination it names, and why it is disabled when it has none. |
 | `src/ui/use-filing.ts` | The destination lookup and the press over the rpc contract. |
 | `src/ui/item-filing.tsx` | The `File it` button on every Find: its destination before the press, the reason it cannot file, and the notice afterwards — filed, or the command's own refusal. |
+| `src/ui/pr-list.tsx` | The PRs tab: Blocked, Ready and Waiting sections with each pull request's thread, forge, branches, reasons and its three action buttons. |
+| `src/ui/use-prs.ts` | The `prs_list` read, the Refresh that forces one, and the `pr_action` press. |
 | `src/ui/item-answers.tsx` | The composer on every row: the suggested answers (when extraction gave any) with their route labels and flips, the free-text reply, Explain, the pending line with Undo, and the result notice. |
 | `src/ui/*` (rest) | Presentation only: `item-row`, `thread-groups`, `changelog-list`, `kinds` labels and icons, `events` labels and relative times, `route` subPath parsing, `types` derived from the rpc contract. |
 | `test/store-contract.ts` | The shared contract suite; every backend runs it unchanged. |
@@ -76,6 +92,12 @@ next.
 | `test/filing-host.test.ts` | The host entry through the real contract harness with injected effects: the exact `ws new … --no-start` argv, the store's `decide --kind created`, `gh issue create`, the Forgejo issue POST with the token from `~/.git-credentials`, and every refusal. |
 | `test/filing-server.test.ts` | The whole filing path through the fake host: destinations before any press, no write until the press, the plan/no-plan/forge branches, the `find-filed` and `item-closed` records, a refusal that records nothing, and the closed/not-a-find refusals. |
 | `test/verdict.test.ts` | The verdict parse (fenced, case, bounds, unusable answers) and the brief's quoting and clamping. |
+| `test/prs-classify.test.ts` | The pure phase decision: failing checks, conflicts, requested changes, pending checks, required review, unknown mergeability, drafts, merged. |
+| `test/prs-host.test.ts` | The host entry through the real contract harness: Forgejo list + combined status + reviews with the stored token, one repo listing shared by two branches, no PR for a branch, a forge refusal, a merged PR read without check calls, `gh pr list` normalization, and every refusal (option-looking branch, path-bearing remote, non-repository checkout). |
+| `test/prs-reconcile.test.ts` | Items from observations: one item with the forge's reason, no duplicate on a second refresh, a rewritten state line, a merged closure with its `pr-merged` event exactly once, a closed-without-merge `moot`, adoption of an extraction-written PR item, and foreign PR items left alone. |
+| `test/prs-actions.test.ts` | Each action's brief and its single child thread: nothing before a press, the land/fix/conflict wording, one fork for two concurrent presses, and the closed / not-a-PR / missing / refused-fork refusals. |
+| `test/prs-server.test.ts` | The whole path through the fake host: every open thread's non-default branch checked in one call per machine, main skipped, no credential in the rpc input, blocked/ready/waiting entries, items with their forge metadata, no duplicate items or events on refresh, merged closure, a reported problem, and the Land press forking the right child. |
+| `test/prs-ui.test.tsx` | The PRs tab: the three sections with their reasons, the three buttons, a disabled action, Land forking only after the press, thread navigation, the empty board, and the Could-not-check list. |
 
 ## Surfaces
 
@@ -84,9 +106,11 @@ One nav panel, `thread-inbox` at path `inbox`, and it owns both views:
 - **The pane** (`subPath: ""`) groups every open item from every open thread by
   kind — Asks, Offers, Your tasks, Finds, Status, PRs — and each row names its
   thread. Status is the thread's one-line state, so that group shows no count.
-  Shelved and Changelog are its other two tabs: shelved is a thread state (its
-  items leave the Inbox and land there, grouped by thread), and the Changelog is
-  the event feed with each event's time, thread and reason.
+  PRs, Shelved and Changelog are its other tabs: PRs is every open thread's
+  pull request in its blocked / ready / waiting section with its actions,
+  shelved is a thread state (its items leave the Inbox and land there, grouped
+  by thread, with PR refreshes skipping it), and the Changelog is the event feed
+  with each event's time, thread and reason.
 - **A thread's view** (`subPath: "thread/<id>"`) shows that thread's own items
   plus every descendant's, nested by child however deep, with each group's
   Status line above it.
@@ -210,6 +234,59 @@ find will land, and nothing else happens until the user presses it.
 - **Inspection is cached, filing is not.** One thread's workspace is inspected
   once per 30 seconds (concurrent asks share one call), because the reachability
   probe runs the substrate's own CLI; a press always runs the command.
+
+## Pull requests
+
+Every open thread's branch is inspected on both forges, whether or not a
+reply ever mentioned a pull request, and the PRs tab shows what each one needs
+before it can land.
+
+- **Which branches.** Open, unshelved threads only, because shelved work is not
+  re-checked. A thread's workspace is its own environment or one it holds, and
+  the branch is the environment's — a thread sitting on its default branch has
+  no pull request to show and is skipped silently. Targets are grouped per
+  machine, so one `observePullRequests` call carries every branch on that
+  machine, and the machine groups them again by repository to make one forge
+  listing per repository rather than one per thread.
+- **How each forge is read.** Forgejo: the repository's pull requests
+  (`state=all`, most recently updated first) matched by head branch, then the
+  head commit's combined status and the PR's reviews — with the token git
+  already stores in `~/.git-credentials`, the same route filing uses. GitHub:
+  `gh pr list --head <branch> --state all --json number,title,state,url,isDraft,
+  headRefName,baseRefName,mergeable,mergeStateStatus,reviewDecision,
+  statusCheckRollup`, whose rollup and review decision arrive in that one
+  answer. Credentials stay on the machine: the rpc carries `{path, branch}`
+  and nothing else.
+- **Blocked, ready or waiting, in content terms.** Blocked means a failing
+  check, a conflict with the base branch, or a reviewer who asked for changes;
+  waiting means checks still running, a required review, a forge that has not
+  worked out mergeability yet, or a draft; ready means every check passed, the
+  branch merges cleanly and no change was requested. Reasons name the checks
+  (`2 checks are failing (lint, unit) and 1 more`) rather than colouring a row.
+- **One item per thread branch.** A live pull request becomes a `pr` item whose
+  text is `PR #12 on Forgejo: <title>` and whose detail is the state line the
+  Inbox also shows. The first refresh creates it; later refreshes update that
+  same item, and an extraction-written PR item the reply produced is adopted
+  instead of duplicated. An open PR counts as an open item for archive safety;
+  a merged one closes `handled` with a `pr-merged` changelog event naming the
+  merge, and one closed without merging closes `moot`. Both are idempotent, so
+  a refresh never repeats the event.
+- **Three actions, each a press.** *Fix check*, *Resolve conflicts* and *Land*
+  each fork exactly one child thread from the pull request's own thread, with a
+  brief carrying the URL, branch and base, the current state, the checkout,
+  what to do, and the guard that it may only merge once the checks are green
+  with no conflicts. Nothing forks until a button is pressed, and a button that
+  cannot help (no failing check, no conflict, a draft) is shown disabled with
+  the reason in its hint.
+- **Cached and refreshed.** A refresh is cached for 30 seconds, concurrent
+  refreshes share one pass, and `thread-inbox` is published only when an item
+  actually changed. A background service runs one refresh at startup so a
+  merged pull request closes its item even if nobody opens the tab.
+- **Known limits.** Forgejo has no required-review flag, so an unreviewed PR
+  reports no review state instead of guessing; its list is the most recently
+  updated 50 pull requests in the repository, so an older PR on a still-open
+  branch reads as "no pull request". GitHub is read through `gh`, so a machine
+  without it reports that as the thread's problem rather than failing the tab.
 
 ## Rules this package holds itself to
 

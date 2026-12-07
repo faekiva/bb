@@ -12,13 +12,14 @@ import {
   threadNameIndex,
 } from "../ui/inbox-data.js";
 import { ItemRow } from "../ui/item-row.js";
+import { PrsList } from "../ui/pr-list.js";
 import { PANEL_PATH, parseInboxRoute, threadSubPath } from "../ui/route.js";
 import { type AnswerActions, useAnswerActions } from "../ui/use-answers.js";
 import { type FilingActions, useFilingActions } from "../ui/use-filing.js";
 import { useInboxSnapshot } from "../ui/use-inbox.js";
 import { ThreadView } from "./thread-view.js";
 
-type InboxTab = "inbox" | "shelved" | "changelog";
+type InboxTab = "inbox" | "shelved" | "changelog" | "prs";
 
 export function InboxPanel({ subPath }: PluginNavPanelProps) {
   const route = parseInboxRoute(subPath);
@@ -69,11 +70,18 @@ function InboxTabs() {
         <Tabs
           value={tab}
           onValueChange={(value) => {
-            setTab(value === "shelved" || value === "changelog" ? value : "inbox");
+            setTab(
+              value === "shelved" ||
+                value === "changelog" ||
+                value === "prs"
+                ? value
+                : "inbox",
+            );
           }}
         >
           <TabsList>
             <TabsTrigger value="inbox">Inbox</TabsTrigger>
+            <TabsTrigger value="prs">PRs</TabsTrigger>
             <TabsTrigger value="shelved">Shelved</TabsTrigger>
             <TabsTrigger value="changelog">Changelog</TabsTrigger>
           </TabsList>
@@ -108,6 +116,12 @@ function InboxTabs() {
                   answers={answers}
                   filing={filing}
                   onOpenThread={openThread}
+                  onOpenThreadInbox={openThreadInbox}
+                />
+              ) : null}
+              {tab === "prs" ? (
+                <PrsList
+                  threadNames={threadNames}
                   onOpenThreadInbox={openThreadInbox}
                 />
               ) : null}
