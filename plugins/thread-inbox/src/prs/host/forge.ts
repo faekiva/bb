@@ -1,5 +1,10 @@
 import type { PullRequestForge } from "../../store/types.js";
-import type { PrCheck, PrMergeability, PrReview } from "../types.js";
+import type {
+  PrCheck,
+  PrMergeState,
+  PrMergeability,
+  PrReview,
+} from "../types.js";
 
 const BRANCH_FORBIDDEN = /[\s~^:?*[\\\u0000-\u001f\u007f]/u;
 
@@ -25,12 +30,18 @@ export function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-export function getString(object: Record<string, unknown>, key: string): string | null {
+export function getString(
+  object: Record<string, unknown>,
+  key: string,
+): string | null {
   const value = object[key];
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-export function getNumber(object: Record<string, unknown>, key: string): number | null {
+export function getNumber(
+  object: Record<string, unknown>,
+  key: string,
+): number | null {
   const value = object[key];
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
@@ -115,9 +126,33 @@ export function mergeabilityOf(
   return "unknown";
 }
 
-export function reviewFromGithub(
-  value: string | null,
-): PrReview {
+export function mergeStateOf(value: string | null | undefined): PrMergeState {
+  switch (value?.trim().toUpperCase()) {
+    case "CLEAN":
+      return "clean";
+    case "BLOCKED":
+      return "blocked";
+    case "BEHIND":
+      return "behind";
+    case "DIRTY":
+      return "dirty";
+    case "UNSTABLE":
+      return "unstable";
+    case "DRAFT":
+      return "draft";
+    case "HAS_HOOKS":
+      return "has-hooks";
+    case "UNKNOWN":
+      return "unknown";
+    case undefined:
+    case "":
+      return "unreported";
+    default:
+      return "unknown";
+  }
+}
+
+export function reviewFromGithub(value: string | null): PrReview {
   switch (value?.trim().toUpperCase()) {
     case "APPROVED":
       return "approved";
