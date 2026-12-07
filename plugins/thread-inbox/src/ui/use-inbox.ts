@@ -13,6 +13,7 @@ import type {
   InboxItem,
   InboxThread,
   PendingAnswer,
+  SweepStateResult,
 } from "./types.js";
 
 const CHANGELOG_LIMIT = 200;
@@ -21,6 +22,8 @@ const NO_THREADS: readonly InboxThread[] = [];
 const NO_EVENTS: readonly InboxEvent[] = [];
 const NO_PENDING: readonly PendingAnswer[] = [];
 const NO_DESTINATIONS: readonly FindDestinationEntry[] = [];
+const NO_HELD: SweepStateResult["held"] = [];
+const NO_RESURFACING: SweepStateResult["resurfacing"] = [];
 
 export interface InboxSnapshot {
   status: "loading" | "error" | "ready";
@@ -29,6 +32,8 @@ export interface InboxSnapshot {
   events: readonly InboxEvent[];
   pending: readonly PendingAnswer[];
   destinations: readonly FindDestinationEntry[];
+  held: SweepStateResult["held"];
+  resurfacing: SweepStateResult["resurfacing"];
   error: string | null;
   refetch: () => void;
 }
@@ -63,23 +68,31 @@ export function useInboxSnapshot(): InboxSnapshot {
     method: "find_destinations",
     input: {},
   });
+  const sweepQuery = useRpcQuery({
+    contract: inboxRpcContract,
+    method: "sweep_state",
+    input: {},
+  });
 
   const { refetch: refetchItems } = itemsQuery;
   const { refetch: refetchThreads } = threadsQuery;
   const { refetch: refetchEvents } = eventsQuery;
   const { refetch: refetchPending } = pendingQuery;
   const { refetch: refetchDestinations } = destinationsQuery;
+  const { refetch: refetchSweep } = sweepQuery;
   const refetch = useCallback(() => {
     void refetchItems();
     void refetchThreads();
     void refetchEvents();
     void refetchPending();
     void refetchDestinations();
+    void refetchSweep();
   }, [
     refetchDestinations,
     refetchEvents,
     refetchItems,
     refetchPending,
+    refetchSweep,
     refetchThreads,
   ]);
 
@@ -107,6 +120,8 @@ export function useInboxSnapshot(): InboxSnapshot {
     events: eventsQuery.data?.events ?? NO_EVENTS,
     pending: pendingQuery.data?.answers ?? NO_PENDING,
     destinations: destinationsQuery.data?.destinations ?? NO_DESTINATIONS,
+    held: sweepQuery.data?.held ?? NO_HELD,
+    resurfacing: sweepQuery.data?.resurfacing ?? NO_RESURFACING,
     error: error === null ? null : messageOf(error),
     refetch,
   };

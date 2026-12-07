@@ -1,16 +1,20 @@
 import { EmptyState } from "@/components/ui/empty-state";
 import { EVENT_LABELS, formatWhen } from "./events.js";
+import { PressButton } from "./press-button.js";
+import type { ThreadActions } from "./use-press.js";
 import type { InboxEvent } from "./types.js";
 
 export interface ChangelogListProps {
   events: readonly InboxEvent[];
   threadNames: ReadonlyMap<string, string>;
+  actions?: ThreadActions;
   onOpenThreadInbox: (threadId: string) => void;
 }
 
 export function ChangelogList({
   events,
   threadNames,
+  actions,
   onOpenThreadInbox,
 }: ChangelogListProps) {
   if (events.length === 0) {
@@ -41,6 +45,15 @@ export function ChangelogList({
           <span className="min-w-0 flex-1 truncate text-muted-foreground">
             {event.reason}
           </span>
+          {event.kind === "thread-archived" && actions !== undefined ? (
+            <PressButton
+              threadId={event.threadId}
+              action="unarchive"
+              label="Unarchive"
+              hint="Bring this thread back out of the archive."
+              actions={actions}
+            />
+          ) : null}
         </li>
       ))}
     </ol>
