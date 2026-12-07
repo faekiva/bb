@@ -1,0 +1,516 @@
+import { describe, expect, it } from "vitest";
+import {
+  type ExtractionDeps,
+  extractThreadItems,
+} from "../src/extraction/extract.js";
+import { createFocusRegistry, type FocusRegistry } from "../src/focus.js";
+import type { ExtractionModels } from "../src/settings.js";
+import { ITEM_KINDS, type InboxStore } from "../src/store/types.js";
+import {
+  createFakeModel,
+  createTestStore,
+  type FakeModel,
+  modelJson,
+  SIX_KINDS_REPLY,
+  type TestStore,
+} from "./fixtures.js";
+
+const TARGET = { id: "thr-1", projectId: "proj-1", title: "Ship the inbox" };
+const MODELS: ExtractionModels = {
+  focused: "test/focused",
+  unfocused: "test/unfocused",
+};
+
+interface Harness extends TestStore {
+  store: InboxStore;
+  model: FakeModel;
+  focus: FocusRegistry;
+  deps: ExtractionDeps;
+  warnings: string[];
+}
+
+function harness(
+  replies: string[],
+  options: { focused?: boolean; models?: ExtractionModels } = {},
+): Harness {
+  const testStore = createTestStore();
+  const model = createFakeModel(replies);
+  const focus = createFocusRegistry();
+  if (options.focused === true) {
+    focus.report({ windowId: "win-1", threadId: TARGET.id });
+  }
+  const warnings: string[] = [];
+  const deps: ExtractionDeps = {
+    store: testStore.store,
+    model,
+    focus,
+    models: async () => options.models ?? MODELS,
+    now: testStore.now,
+    log: {
+      warn(message) {
+        warnings.push(message);
+      },
+    },
+  };
+  return { ...testStore, model, focus, deps, warnings };
+}
+
+describe("given a reply that asks, offers, needs the user, finds something, says where it stands and names a pull request", () => {
+  it("then one extraction stores every one of the six kinds", async () => {
+    const bench = harness([SIX_KINDS_REPLY]);
+
+    const outcome = await extractThreadItems(
+      bench.deps,
+      TARGET,
+      "Where should the migration point?",
+    );
+
+    expect(outcome.ran).toBe(true);
+    expect(outcome.created).toBe(ITEM_KINDS.length);
+    const items = await bench.store.listItems({ status: "all" });
+    expect(items.map((item) => item.kind).sort()).toEqual(
+      [...ITEM_KINDS].sort(),
+    );
+    const byKind = new Map(items.map((item) => [item.kind, item]));
+    expect(byKind.get("ask")?.blocking).toBe(true);
+    expect(byKind.get("ask")?.answers[0]?.label).toBe("Postgres");
+    expect(byKind.get("offer")?.answers[0]?.route).toBe("child");
+    expect(byKind.get("find")?.premise).toBe(
+      "the staging health URL is broken",
+    );
+    expect(byKind.get("find")?.verification).toBe("unverified");
+    expect(byKind.get("status")?.text).toContain("blocked");
+    expect(byKind.get("pr")?.text).toContain("forgejo.example");
+  });
+
+  it("then a seventh kind, a shelved thread and the changelog never reach the store", async () => {
+    const bench = harness([
+      modelJson({
+        items: [
+          { kind: "bug", text: "The loader leaks a file handle." },
+          { kind: "shelved", text: "Shelved until next month." },
+          { kind: "changelog", text: "Item closed." },
+          { kind: "ask", text: "Should I keep going?" },
+        ],
+      }),
+    ]);
+
+    const outcome = await extractThreadItems(bench.deps, TARGET, "reply");
+
+    expect(outcome.dropped).toBe(3);
+    expect(outcome.created).toBe(1);
+    expect(
+      (await bench.store.listItems({ status: "all" })).map((item) => item.kind),
+    ).toEqual(["ask"]);
+    expect(bench.warnings.join("\n")).toContain("dropped 3 unusable entries");
+  });
+});
+
+describe("given a thread with an open offer and a reply that asks and offers", () => {
+  it("then it adds both and carries the unmentioned offer over", async () => {
+    const bench = harness([
+      modelJson({
+        items: [
+          {
+            kind: "ask",
+            text: "Which database should we use?",
+            blocking: true,
+          },
+          { kind: "offer", text: "I can file the crash bug too." },
+        ],
+      }),
+    ]);
+    const docs = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "offer",
+      text: "Update the docs",
+    });
+    bench.advanceDays(3);
+
+    const outcome = await extractThreadItems(
+      bench.deps,
+      TARGET,
+      "Which database should we use? I can file the crash bug too.",
+    );
+
+    expect(outcome.created).toBe(2);
+    expect(outcome.carriedOver).toBe(1);
+    const prompt = bench.model.requests[0]?.prompt ?? "";
+    expect(prompt).toContain("Which database should we use? I can file");
+    expect(prompt).toContain(docs.id);
+    expect(prompt).toContain("Update the docs");
+
+    const carried = await bench.store.getItem(docs.id);
+    expect(carried?.status).toBe("open");
+    expect(carried?.lastSeenAt).toBe(bench.now().toISOString());
+    expect(
+      (await bench.store.listItems({ threadId: TARGET.id })).map(
+        (item) => item.text,
+      ),
+    ).toEqual([
+      "Update the docs",
+      "Which database should we use?",
+      "I can file the crash bug too.",
+    ]);
+  });
+});
+
+describe("given a reply whose fields disagree with the kinds", () => {
+  it("then only an ask or a your-task can be blocking", async () => {
+    const bench = harness([
+      modelJson({
+        items: [
+          { kind: "ask", text: "Which branch?", blocking: true },
+          { kind: "offer", text: "Shall I tidy the docs?", blocking: true },
+          { kind: "find", text: "The badge 404s.", blocking: true },
+          { kind: "status", text: "Half done.", blocking: true },
+          { kind: "pr", text: "Opened #7.", blocking: true },
+          { kind: "your-task", text: "Create a token.", blocking: true },
+        ],
+      }),
+    ]);
+
+    await extractThreadItems(bench.deps, TARGET, "reply");
+
+    const items = await bench.store.listItems({ status: "all" });
+    const blocking = Object.fromEntries(
+      items.map((item) => [item.kind, item.blocking]),
+    );
+    expect(blocking).toEqual({
+      ask: true,
+      offer: false,
+      find: false,
+      status: false,
+      pr: false,
+      "your-task": true,
+    });
+  });
+});
+
+describe("given an item resting on a claim about the world", () => {
+  it("then a rewritten claim is unverified again", async () => {
+    const bench = harness([]);
+    const find = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "find",
+      text: "The deploy script fails on a clean checkout.",
+      premise: "the deploy script crashes",
+    });
+    await bench.store.updateItem(find.id, { verification: "verified" });
+    const model = createFakeModel([
+      modelJson({
+        items: [
+          {
+            id: find.id,
+            kind: "find",
+            text: "The deploy script fails on a clean checkout.",
+            premise: "the deploy script fails on a clean checkout",
+          },
+        ],
+      }),
+    ]);
+
+    await extractThreadItems({ ...bench.deps, model }, TARGET, "reply");
+
+    const rewritten = await bench.store.getItem(find.id);
+    expect(rewritten?.premise).toBe(
+      "the deploy script fails on a clean checkout",
+    );
+    expect(rewritten?.verification).toBe("unverified");
+  });
+
+  it("then a new claim starts unverified", async () => {
+    const bench = harness([
+      modelJson({
+        items: [
+          {
+            kind: "find",
+            text: "The badge 404s.",
+            premise: "the README badge URL is dead",
+          },
+        ],
+      }),
+    ]);
+
+    await extractThreadItems(bench.deps, TARGET, "reply");
+
+    const [item] = await bench.store.listItems();
+    expect(item?.verification).toBe("unverified");
+    expect(item?.premise).toBe("the README badge URL is dead");
+  });
+});
+
+describe("given a rewrite that leaves fields out", () => {
+  it("then the item's blocking and answers survive", async () => {
+    const bench = harness([]);
+    const ask = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "ask",
+      text: "Which database?",
+      blocking: true,
+      answers: [
+        { label: "Postgres", text: "Use the shared Postgres.", route: "thread" },
+      ],
+    });
+    const model = createFakeModel([
+      modelJson({
+        items: [
+          {
+            id: ask.id,
+            kind: "ask",
+            text: "Which database should the migration use?",
+          },
+        ],
+      }),
+    ]);
+
+    await extractThreadItems({ ...bench.deps, model }, TARGET, "reply");
+
+    const rewritten = await bench.store.getItem(ask.id);
+    expect(rewritten?.text).toBe("Which database should the migration use?");
+    expect(rewritten?.blocking).toBe(true);
+    expect(rewritten?.answers).toEqual(ask.answers);
+  });
+});
+
+describe("given a reply that answers one open item and mentions nothing else", () => {
+  it("then that item closes and the unmentioned one stays open", async () => {
+    const bench = harness([]);
+    const answered = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "ask",
+      text: "Which database?",
+    });
+    const untouched = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "offer",
+      text: "Update the docs",
+    });
+    const model = createFakeModel([
+      modelJson({
+        closed: [
+          {
+            id: answered.id,
+            how: "answered",
+            evidence: "the reply names the shared Postgres",
+          },
+        ],
+      }),
+    ]);
+
+    const outcome = await extractThreadItems(
+      { ...bench.deps, model },
+      TARGET,
+      "The shared Postgres it is.",
+    );
+
+    expect(outcome.closed).toBe(1);
+    const closed = await bench.store.getItem(answered.id);
+    expect(closed?.status).toBe("closed");
+    expect(closed?.closure?.how).toBe("answered");
+    expect(closed?.closure?.evidence).toBe(
+      "the reply names the shared Postgres",
+    );
+    expect((await bench.store.getItem(untouched.id))?.status).toBe("open");
+    expect(
+      await bench.store.listEvents({
+        threadId: TARGET.id,
+        kinds: ["item-closed"],
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        itemId: answered.id,
+        reason: "the reply names the shared Postgres",
+      }),
+    ]);
+  });
+
+  it("then a closure the reply cannot support is dropped", async () => {
+    const bench = harness([]);
+    const open = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "offer",
+      text: "Update the docs",
+    });
+    const model = createFakeModel([
+      modelJson({ closed: [{ id: open.id, how: "moot" }] }),
+    ]);
+
+    const outcome = await extractThreadItems(
+      { ...bench.deps, model },
+      TARGET,
+      "Something unrelated.",
+    );
+
+    expect(outcome.dropped).toBe(1);
+    expect(outcome.closed).toBe(0);
+    expect((await bench.store.getItem(open.id))?.status).toBe("open");
+    expect(await bench.store.listEvents()).toEqual([]);
+  });
+
+  it("then a closure naming an item that is not open changes nothing", async () => {
+    const bench = harness([
+      modelJson({ closed: [{ id: "item-missing", how: "handled" }] }),
+    ]);
+
+    const outcome = await extractThreadItems(bench.deps, TARGET, "reply");
+
+    expect(outcome.closed).toBe(0);
+    expect(await bench.store.listItems({ status: "all" })).toEqual([]);
+  });
+});
+
+describe("given a reply that shows open work handled", () => {
+  it("then the item closes itself with how it ended", async () => {
+    const bench = harness([]);
+    const offer = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "offer",
+      text: "Update the docs",
+    });
+    const model = createFakeModel([
+      modelJson({
+        closed: [
+          { id: offer.id, how: "handled", evidence: "the docs commit is in" },
+        ],
+      }),
+    ]);
+
+    await extractThreadItems({ ...bench.deps, model }, TARGET, "reply");
+
+    const closed = await bench.store.getItem(offer.id);
+    expect(closed?.closure?.how).toBe("handled");
+    expect(
+      await bench.store.listItems({ threadId: TARGET.id }),
+    ).toEqual([]);
+  });
+});
+
+describe("given an open offer the user walked past", () => {
+  it("then thirty days and an unrelated reply leave it open", async () => {
+    const bench = harness([
+      modelJson({ items: [{ kind: "ask", text: "Should I rename it?" }] }),
+    ]);
+    const offer = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "offer",
+      text: "I can also tidy the docs.",
+    });
+    bench.advanceDays(30);
+
+    const outcome = await extractThreadItems(
+      bench.deps,
+      TARGET,
+      "Should I rename the migration file?",
+    );
+
+    expect(outcome.carriedOver).toBe(1);
+    expect((await bench.store.getItem(offer.id))?.status).toBe("open");
+    expect(
+      await bench.store.listEvents({ kinds: ["item-closed"] }),
+    ).toEqual([]);
+    expect(
+      await bench.store.listEvents({ kinds: ["thread-archived"] }),
+    ).toEqual([]);
+  });
+});
+
+describe("given a thread whose status line moves on", () => {
+  it("then one status stays open per extraction", async () => {
+    const bench = harness([
+      modelJson({
+        items: [
+          { kind: "status", text: "Waiting on the database choice." },
+          { kind: "status", text: "Blocked on the database choice." },
+        ],
+      }),
+    ]);
+
+    await extractThreadItems(bench.deps, TARGET, "reply");
+
+    const statuses = await bench.store.listItems({
+      threadId: TARGET.id,
+      kinds: ["status"],
+    });
+    expect(statuses.map((item) => item.text)).toEqual([
+      "Blocked on the database choice.",
+    ]);
+  });
+
+  it("then a later status retires the one before it", async () => {
+    const bench = harness([
+      modelJson({
+        items: [{ kind: "status", text: "Migration is ready to run." }],
+      }),
+    ]);
+    const before = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "status",
+      text: "Blocked on the database choice.",
+    });
+
+    const outcome = await extractThreadItems(bench.deps, TARGET, "reply");
+
+    expect(outcome.closed).toBe(1);
+    const retired = await bench.store.getItem(before.id);
+    expect(retired?.status).toBe("closed");
+    expect(retired?.closure?.evidence).toBe(
+      "superseded by a newer status line",
+    );
+    const open = await bench.store.listItems({ kinds: ["status"] });
+    expect(open.map((item) => item.text)).toEqual([
+      "Migration is ready to run.",
+    ]);
+  });
+});
+
+describe("given the same reply extracted twice", () => {
+  it("then the second run rewrites the items instead of duplicating them", async () => {
+    const bench = harness([SIX_KINDS_REPLY, SIX_KINDS_REPLY]);
+
+    await extractThreadItems(bench.deps, TARGET, "reply");
+    const outcome = await extractThreadItems(bench.deps, TARGET, "reply");
+
+    expect(outcome.created).toBe(0);
+    expect(outcome.updated).toBe(ITEM_KINDS.length);
+    expect(await bench.store.listItems({ status: "all" })).toHaveLength(
+      ITEM_KINDS.length,
+    );
+  });
+});
+
+describe("given a model answer that is not extractable JSON", () => {
+  it("then nothing changes and the failure is logged", async () => {
+    const bench = harness(["I could not decide, sorry."]);
+
+    const outcome = await extractThreadItems(bench.deps, TARGET, "reply");
+
+    expect(outcome.ran).toBe(false);
+    expect(await bench.store.listItems({ status: "all" })).toEqual([]);
+    expect(bench.warnings.join("\n")).toContain("no usable JSON");
+  });
+});
+
+describe("given two threads with different focus", () => {
+  it("then each extracts on the model the settings pair names", async () => {
+    const focused = harness([SIX_KINDS_REPLY], { focused: true });
+    const unfocused = harness([SIX_KINDS_REPLY]);
+
+    await extractThreadItems(focused.deps, TARGET, "reply");
+    await extractThreadItems(unfocused.deps, TARGET, "reply");
+
+    expect(focused.model.requests[0]?.model).toBe(MODELS.focused);
+    expect(unfocused.model.requests[0]?.model).toBe(MODELS.unfocused);
+  });
+});
+
+describe("given an empty reply", () => {
+  it("then no model call is made", async () => {
+    const bench = harness([]);
+
+    const outcome = await extractThreadItems(bench.deps, TARGET, "   ");
+
+    expect(outcome.ran).toBe(false);
+    expect(bench.model.requests).toEqual([]);
+  });
+});

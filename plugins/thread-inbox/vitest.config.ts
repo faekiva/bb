@@ -5,7 +5,7 @@ export default defineConfig({
     globalSetup: ["@get-bb/plugin-sdk/testing/vitest-global-setup"],
     silent: "passed-only",
     name: "bb-plugin-thread-inbox",
-    include: ["**/*.test.ts"],
+    include: ["**/*.test.{ts,tsx}"],
     exclude: ["node_modules/**", "dist/**"],
   },
 });
