@@ -63,6 +63,10 @@ export async function extractThreadItems(
   if (text === "") return outcome;
 
   const openItems = await deps.store.listItems({ threadId: target.id });
+  const pickerItems = openItems.filter((item) => item.picker !== undefined);
+  const pickerIds = new Set(pickerItems.map((item) => item.id));
+  const pickerTexts = new Set(pickerItems.map((item) => normalize(item.text)));
+  const ownItems = openItems.filter((item) => item.picker === undefined);
   const models = await deps.models();
   const model = deps.focus.isFocused(target.id)
     ? models.focused
@@ -95,7 +99,7 @@ export async function extractThreadItems(
   }
 
   const at = (deps.now ?? (() => new Date()))().toISOString();
-  const openById = new Map(openItems.map((item) => [item.id, item]));
+  const openById = new Map(ownItems.map((item) => [item.id, item]));
   const closedNow = new Set<string>();
   const touched = new Set<string>();
   const blockingBefore = new Set(
@@ -134,7 +138,11 @@ export async function extractThreadItems(
   const statusIds = new Set<string>();
 
   for (const entry of singleStatus(parsed.items)) {
-    const rewritten = resolveTarget(entry, openItems, openById, closedNow);
+    if (restatesPicker(entry, pickerIds, pickerTexts)) {
+      outcome.dropped += 1;
+      continue;
+    }
+    const rewritten = resolveTarget(entry, ownItems, openById, closedNow);
     if (rewritten === undefined) {
       const created = await deps.store.createItem(toNewItem(target.id, entry));
       outcome.created += 1;
@@ -185,6 +193,15 @@ function singleStatus(items: ExtractedItem[]): ExtractedItem[] {
     if (item.kind === "status") last = index;
   });
   return items.filter((item, index) => item.kind !== "status" || index === last);
+}
+
+function restatesPicker(
+  entry: ExtractedItem,
+  pickerIds: ReadonlySet<string>,
+  pickerTexts: ReadonlySet<string>,
+): boolean {
+  if (entry.id !== undefined && pickerIds.has(entry.id)) return true;
+  return pickerTexts.has(normalize(entry.text));
 }
 
 function resolveTarget(
