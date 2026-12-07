@@ -131,3 +131,75 @@ describe("given a merged pull request", () => {
     expect(classified.reasons).toEqual(["it is already merged"]);
   });
 });
+
+describe("given a green, approved pull request that the forge still blocks", () => {
+  it("then the forge's own block keeps it out of ready, in its own words", () => {
+    const classified = classifyPullRequest(
+      observation({ mergeState: "blocked", review: "approved" }),
+    );
+
+    expect(classified.phase).toBe("blocked");
+    expect(classified.reasons).toEqual([
+      "the forge is still blocking the merge (a required review or check has not passed)",
+    ]);
+  });
+});
+
+describe("given a pull request whose base branch has moved ahead", () => {
+  it("then it waits for the branch to be updated rather than reading ready", () => {
+    const classified = classifyPullRequest(
+      observation({ mergeState: "behind" }),
+    );
+
+    expect(classified.phase).toBe("waiting");
+    expect(classified.reasons).toEqual([
+      "its base branch main has moved ahead; the branch needs updating",
+    ]);
+  });
+});
+
+describe("given a forge merge state with no clean meaning", () => {
+  it("then an unsettled check, pending hooks and an unknown state each keep it waiting", () => {
+    const cases = [
+      {
+        mergeState: "unstable" as const,
+        reason: "the forge says a check has not settled",
+      },
+      {
+        mergeState: "has-hooks" as const,
+        reason: "the forge is still running its pre-receive hooks",
+      },
+      {
+        mergeState: "unknown" as const,
+        reason: "the forge has not reported a usable merge state",
+      },
+    ];
+
+    for (const { mergeState, reason } of cases) {
+      const classified = classifyPullRequest(observation({ mergeState }));
+      expect(classified.phase).toBe("waiting");
+      expect(classified.reasons).toEqual([reason]);
+    }
+  });
+
+  it("then a dirty state is a conflict even when the mergeable flag said otherwise", () => {
+    const classified = classifyPullRequest(
+      observation({ mergeState: "dirty", mergeability: "mergeable" }),
+    );
+
+    expect(classified.phase).toBe("blocked");
+    expect(classified.reasons).toEqual(["conflicts with main"]);
+  });
+
+  it("then a clean state adds no reason of its own", () => {
+    const classified = classifyPullRequest(
+      observation({ mergeState: "clean" }),
+    );
+
+    expect(classified.phase).toBe("ready");
+    expect(classified.reasons).toEqual([
+      "no conflicts with main",
+      "2 checks passed",
+    ]);
+  });
+});
