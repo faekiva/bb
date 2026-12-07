@@ -13,6 +13,7 @@ export interface VerifiedPushDeps {
   notify: PushNotifier | undefined;
   log: NotificationLog;
   threadTitle?: (threadId: string) => Promise<string | null>;
+  shelved?: () => Promise<ReadonlySet<string>>;
 }
 
 export type VerifiedPushOutcome = "pushed" | "failed" | "skipped";
@@ -56,6 +57,18 @@ export async function markAwaitingVerification(
 export function createVerifiedPushes(deps: VerifiedPushDeps): VerifiedPushes {
   const inFlight = new Set<string>();
 
+  const parked = async (threadId: string): Promise<boolean> => {
+    if (deps.shelved === undefined) return false;
+    try {
+      return (await deps.shelved()).has(threadId);
+    } catch (error: unknown) {
+      deps.log.warn(
+        `could not read which threads are shelved for a held push: ${errorMessage(error)}`,
+      );
+      return false;
+    }
+  };
+
   const deliver = async (itemId: string): Promise<VerifiedPushOutcome> => {
     const notify = deps.notify;
     if (notify === undefined) return "skipped";
@@ -65,6 +78,7 @@ export function createVerifiedPushes(deps: VerifiedPushDeps): VerifiedPushes {
     try {
       const item = await deps.store.getItem(itemId);
       if (item === undefined || !isPushDue(item)) return "skipped";
+      if (await parked(item.threadId)) return "skipped";
       const { kind } = item;
       if (!isBlockingItemKind(kind)) return "skipped";
 
@@ -84,7 +98,12 @@ export function createVerifiedPushes(deps: VerifiedPushDeps): VerifiedPushes {
       const report: VerifiedPushReport = { pushed: 0, failed: 0 };
       if (deps.notify === undefined) return report;
       const open = await deps.store.listItems({ status: "open" });
+      const shelved =
+        deps.shelved === undefined
+          ? null
+          : await deps.shelved().catch(() => null);
       for (const item of open.filter(isPushDue)) {
+        if (shelved !== null && shelved.has(item.threadId)) continue;
         const outcome = await deliver(item.id);
         if (outcome === "pushed") report.pushed += 1;
         else if (outcome === "failed") report.failed += 1;
