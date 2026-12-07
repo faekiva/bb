@@ -1,12 +1,24 @@
 // @vitest-environment jsdom
+import { cleanup, fireEvent, within } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { type FocusReport, focusReportSchema } from "../src/focus.js";
+import { inboxRpcContract } from "../src/rpc.js";
+import type { InboxEvent, InboxItem, InboxThread } from "../src/ui/types.js";
+import {
+  event,
+  item,
+  SIX_KIND_ITEMS,
+  thread,
+  TWO_THREADS,
+} from "./inbox-fixtures.js";
 
 const app = await loadPluginApp(() => import("../app.js"));
 const overlay = app.appOverlays[0];
+const navPanel = app.navPanels[0];
 
 if (overlay === undefined) throw new Error("app registers no overlay");
+if (navPanel === undefined) throw new Error("app registers no inbox panel");
 
 function render(threadId: string | null) {
   const reports: FocusReport[] = [];
@@ -24,6 +36,33 @@ function render(threadId: string | null) {
   });
   return { slot, reports };
 }
+
+interface InboxData {
+  items: readonly InboxItem[];
+  threads: readonly InboxThread[];
+  events: readonly InboxEvent[];
+}
+
+function inboxRpc(data: InboxData) {
+  return {
+    experimental_rpcContract: inboxRpcContract,
+    rpc: {
+      items_list: () => ({ items: data.items }),
+      threads_list: () => ({ threads: data.threads }),
+      changelog_list: () => ({ events: data.events }),
+    },
+  };
+}
+
+function renderPanel(subPath: string, data: InboxData) {
+  return renderSlot(navPanel!, { subPath }, inboxRpc(data));
+}
+
+const NOTHING: readonly never[] = [];
+
+afterEach(() => {
+  cleanup();
+});
 
 describe("given a connected window showing a thread", () => {
   it("then the window reports the thread it is looking at", async () => {
@@ -58,5 +97,261 @@ describe("given a connected window showing a thread", () => {
     slot.unmount();
 
     expect(reports.at(-1)).toEqual({ windowId, threadId: null });
+  });
+});
+
+describe("given open items waiting on the user in several threads", () => {
+  const data: InboxData = {
+    items: SIX_KIND_ITEMS,
+    threads: TWO_THREADS,
+    events: NOTHING,
+  };
+
+  it("then the Inbox lists every one of them in one place, grouped by kind, each naming its thread", async () => {
+    const slot = renderPanel("", data);
+
+    const asks = await slot.findByRole("region", { name: "Asks" });
+    expect(within(asks).getByText("Which database should the migration use?")).toBeTruthy();
+    expect(within(asks).getByText("Migrate to Postgres")).toBeTruthy();
+    expect(within(asks).getByText("Which CI runner do you want?")).toBeTruthy();
+    expect(within(asks).getByText("Fix the flaky test")).toBeTruthy();
+
+    for (const label of ["Offers", "Your tasks", "Finds", "Status", "PRs"]) {
+      expect(slot.getByRole("region", { name: label })).toBeTruthy();
+    }
+    expect(
+      within(slot.getByRole("region", { name: "Finds" })).getByText(
+        "The health check is broken.",
+      ),
+    ).toBeTruthy();
+    expect(slot.getByText("Unverified")).toBeTruthy();
+
+    slot.unmount();
+  });
+
+  it("then one thread's Status group shows where it stands instead of counting what waits", async () => {
+    const slot = renderPanel("", data);
+
+    const status = await slot.findByRole("region", { name: "Status" });
+    expect(
+      within(status).getByText("Waiting on the review of the retry change."),
+    ).toBeTruthy();
+    expect(within(status).queryByText("1")).toBeNull();
+
+    slot.unmount();
+  });
+
+  it("then naming a thread opens that thread's inbox view", async () => {
+    const slot = renderPanel("", data);
+
+    const asks = await slot.findByRole("region", { name: "Asks" });
+    fireEvent.click(within(asks).getByText("Fix the flaky test"));
+
+    expect(slot.inspection.navigateCalls).toContainEqual({
+      method: "toPluginPanel",
+      path: "inbox",
+      options: { subPath: "thread/thr-flaky-test" },
+    });
+
+    slot.unmount();
+  });
+
+  it("then a blocking item says that the thread cannot continue without the answer", async () => {
+    const slot = renderPanel("", data);
+
+    const asks = await slot.findByRole("region", { name: "Asks" });
+    expect(within(asks).getByText("Blocking")).toBeTruthy();
+
+    slot.unmount();
+  });
+});
+
+describe("given a shelved thread holding an open item", () => {
+  const shelved = thread("thr-parked", "Parked docs work", null, true);
+  const data: InboxData = {
+    items: [
+      item({
+        id: "i-live",
+        threadId: "thr-migration",
+        kind: "ask",
+        text: "Which database?",
+      }),
+      item({
+        id: "i-parked",
+        threadId: "thr-parked",
+        kind: "offer",
+        text: "I can tidy the docs.",
+      }),
+    ],
+    threads: [thread("thr-migration", "Migrate to Postgres"), shelved],
+    events: NOTHING,
+  };
+
+  it("then its items leave the Inbox and land under Shelved", async () => {
+    const slot = renderPanel("", data);
+
+    await slot.findByText("Which database?");
+    expect(slot.queryByText("I can tidy the docs.")).toBeNull();
+
+    fireEvent.mouseDown(slot.getByRole("tab", { name: "Shelved" }), {
+      button: 0,
+    });
+
+    expect(await slot.findByText("I can tidy the docs.")).toBeTruthy();
+    expect(slot.getByText("Parked docs work")).toBeTruthy();
+
+    slot.unmount();
+  });
+});
+
+describe("given a changelog of events across threads", () => {
+  const data: InboxData = {
+    items: NOTHING,
+    threads: TWO_THREADS,
+    events: [
+      event({
+        id: "e-closed",
+        threadId: "thr-migration",
+        kind: "item-closed",
+        reason: "the daily check found it landed in release 4.2",
+        at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+      }),
+    ],
+  };
+
+  it("then the Changelog tab lists each event with its time, its thread and why", async () => {
+    const slot = renderPanel("", data);
+
+    fireEvent.mouseDown(slot.getByRole("tab", { name: "Changelog" }), {
+      button: 0,
+    });
+
+    expect(await slot.findByText("Item closed")).toBeTruthy();
+    expect(slot.getByText("Migrate to Postgres")).toBeTruthy();
+    expect(
+      slot.getByText("the daily check found it landed in release 4.2"),
+    ).toBeTruthy();
+    expect(slot.getByText("2h ago")).toBeTruthy();
+
+    slot.unmount();
+  });
+});
+
+describe("given a thread with children and grandchildren that have open items", () => {
+  const data: InboxData = {
+    items: [
+      item({
+        id: "i-root",
+        threadId: "thr-root",
+        kind: "ask",
+        text: "Which branch should this land on?",
+      }),
+      item({
+        id: "i-child",
+        threadId: "thr-child",
+        kind: "offer",
+        text: "I can also update the runbook.",
+      }),
+      item({
+        id: "i-grandchild",
+        threadId: "thr-grandchild",
+        kind: "find",
+        text: "The preview deploy is missing.",
+      }),
+    ],
+    threads: [
+      thread("thr-root", "Ship the migration"),
+      thread("thr-child", "Write the runbook", "thr-root"),
+      thread("thr-grandchild", "Check the preview", "thr-child"),
+    ],
+    events: NOTHING,
+  };
+
+  it("then its view shows its own items and every descendant's, grouped by child", async () => {
+    const slot = renderPanel("thread/thr-root", data);
+
+    expect(await slot.findByText("Which branch should this land on?")).toBeTruthy();
+    expect(slot.getByText("Write the runbook")).toBeTruthy();
+    expect(slot.getByText("I can also update the runbook.")).toBeTruthy();
+    expect(slot.getByText("Check the preview")).toBeTruthy();
+    expect(slot.getByText("The preview deploy is missing.")).toBeTruthy();
+
+    const root = slot.container.querySelector('[data-thread-group="thr-root"]');
+    const child = slot.container.querySelector(
+      '[data-thread-group="thr-child"]',
+    );
+    const grandchild = slot.container.querySelector(
+      '[data-thread-group="thr-grandchild"]',
+    );
+    expect(root?.contains(child ?? null)).toBe(true);
+    expect(child?.contains(grandchild ?? null)).toBe(true);
+
+    slot.unmount();
+  });
+
+  it("then opening the thread itself goes to the thread", async () => {
+    const slot = renderPanel("thread/thr-root", data);
+
+    fireEvent.click(await slot.findByText("Open thread"));
+
+    expect(slot.inspection.navigateCalls).toContainEqual({
+      method: "toThread",
+      threadId: "thr-root",
+      options: undefined,
+    });
+
+    slot.unmount();
+  });
+});
+
+describe("given the Inbox sidebar over threads with open items", () => {
+  const data: InboxData = {
+    items: [
+      item({
+        id: "i-root",
+        threadId: "thr-root",
+        kind: "ask",
+        text: "Which branch?",
+      }),
+      item({
+        id: "i-child",
+        threadId: "thr-child",
+        kind: "offer",
+        text: "Update the runbook",
+      }),
+      item({
+        id: "i-idle",
+        threadId: "thr-idle",
+        kind: "ask",
+        text: "Somewhere else",
+      }),
+    ],
+    threads: [
+      thread("thr-root", "Ship the migration"),
+      thread("thr-child", "Write the runbook", "thr-root"),
+      thread("thr-empty", "Nothing here"),
+    ],
+    events: NOTHING,
+  };
+
+  it("then it nests a child under its thread, leaves out threads with nothing open, and opens a thread's view", async () => {
+    const sidebar = navPanel?.experimental_sidebar;
+    if (sidebar === undefined) throw new Error("no sidebar registered");
+
+    const slot = renderSlot({ component: sidebar }, { subPath: "" }, inboxRpc(data));
+
+    expect(await slot.findByText("Ship the migration")).toBeTruthy();
+    expect(slot.getByText("Write the runbook")).toBeTruthy();
+    expect(slot.queryByText("Nothing here")).toBeNull();
+
+    fireEvent.click(slot.getByText("Write the runbook"));
+
+    expect(slot.inspection.navigateCalls).toContainEqual({
+      method: "toPluginPanel",
+      path: "inbox",
+      options: { subPath: "thread/thr-child" },
+    });
+
+    slot.unmount();
   });
 });
