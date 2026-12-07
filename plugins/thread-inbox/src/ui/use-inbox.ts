@@ -7,18 +7,25 @@ import { useCallback } from "react";
 import { INBOX_CHANNEL } from "../channels.js";
 import { inboxRpcContract } from "../rpc.js";
 import { inboxItems } from "./inbox-data.js";
-import type { InboxEvent, InboxItem, InboxThread } from "./types.js";
+import type {
+  InboxEvent,
+  InboxItem,
+  InboxThread,
+  PendingAnswer,
+} from "./types.js";
 
 const CHANGELOG_LIMIT = 200;
 const NO_ITEMS: readonly InboxItem[] = [];
 const NO_THREADS: readonly InboxThread[] = [];
 const NO_EVENTS: readonly InboxEvent[] = [];
+const NO_PENDING: readonly PendingAnswer[] = [];
 
 export interface InboxSnapshot {
   status: "loading" | "error" | "ready";
   items: readonly InboxItem[];
   threads: readonly InboxThread[];
   events: readonly InboxEvent[];
+  pending: readonly PendingAnswer[];
   error: string | null;
   refetch: () => void;
 }
@@ -43,25 +50,37 @@ export function useInboxSnapshot(): InboxSnapshot {
     method: "changelog_list",
     input: { limit: CHANGELOG_LIMIT },
   });
+  const pendingQuery = useRpcQuery({
+    contract: inboxRpcContract,
+    method: "answers_pending",
+    input: {},
+  });
 
   const { refetch: refetchItems } = itemsQuery;
   const { refetch: refetchThreads } = threadsQuery;
   const { refetch: refetchEvents } = eventsQuery;
+  const { refetch: refetchPending } = pendingQuery;
   const refetch = useCallback(() => {
     void refetchItems();
     void refetchThreads();
     void refetchEvents();
-  }, [refetchItems, refetchEvents, refetchThreads]);
+    void refetchPending();
+  }, [refetchEvents, refetchItems, refetchPending, refetchThreads]);
 
   useRealtime(INBOX_CHANNEL, () => {
     refetch();
   });
 
-  const error = itemsQuery.error ?? threadsQuery.error ?? eventsQuery.error;
+  const error =
+    itemsQuery.error ??
+    threadsQuery.error ??
+    eventsQuery.error ??
+    pendingQuery.error;
   const ready =
     itemsQuery.data !== undefined &&
     threadsQuery.data !== undefined &&
-    eventsQuery.data !== undefined;
+    eventsQuery.data !== undefined &&
+    pendingQuery.data !== undefined;
   const status =
     error !== null ? "error" : ready ? "ready" : ("loading" as const);
 
@@ -70,6 +89,7 @@ export function useInboxSnapshot(): InboxSnapshot {
     items: itemsQuery.data?.items ?? NO_ITEMS,
     threads: threadsQuery.data?.threads ?? NO_THREADS,
     events: eventsQuery.data?.events ?? NO_EVENTS,
+    pending: pendingQuery.data?.answers ?? NO_PENDING,
     error: error === null ? null : messageOf(error),
     refetch,
   };

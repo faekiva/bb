@@ -1,14 +1,17 @@
 import { ItemRow } from "./item-row.js";
 import { type ThreadItems, statusLine } from "./inbox-data.js";
+import type { AnswerActions } from "./use-answers.js";
 
 export interface ThreadGroupsProps {
   nodes: readonly ThreadItems[];
+  answers: AnswerActions;
   onOpenThread: (threadId: string) => void;
   onOpenThreadInbox: (threadId: string) => void;
 }
 
 export function ThreadGroups({
   nodes,
+  answers,
   onOpenThread,
   onOpenThreadInbox,
 }: ThreadGroupsProps) {
@@ -18,6 +21,7 @@ export function ThreadGroups({
         <ThreadGroup
           key={node.thread.id}
           node={node}
+          answers={answers}
           onOpenThread={onOpenThread}
           onOpenThreadInbox={onOpenThreadInbox}
         />
@@ -32,6 +36,7 @@ interface ThreadGroupProps extends Omit<ThreadGroupsProps, "nodes"> {
 
 function ThreadGroup({
   node,
+  answers,
   onOpenThread,
   onOpenThreadInbox,
 }: ThreadGroupProps) {
@@ -66,6 +71,7 @@ function ThreadGroup({
               key={item.id}
               item={item}
               showKind
+              answers={answers}
               onOpenThread={onOpenThread}
               onOpenThreadInbox={onOpenThreadInbox}
             />
@@ -76,6 +82,7 @@ function ThreadGroup({
         <div className="ml-3 border-l border-border-hairline pl-3">
           <ThreadGroups
             nodes={node.children}
+            answers={answers}
             onOpenThread={onOpenThread}
             onOpenThreadInbox={onOpenThreadInbox}
           />
