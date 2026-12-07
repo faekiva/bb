@@ -6,6 +6,7 @@ import { createSdkAnswerDelivery } from "./src/answers/delivery.js";
 import { createAnswerQueue } from "./src/answers/queue.js";
 import { INBOX_CHANNEL } from "./src/channels.js";
 import { errorMessage } from "./src/errors.js";
+import type { NewBlocker } from "./src/extraction/blocking.js";
 import { type ExtractionDeps } from "./src/extraction/extract.js";
 import { createFindFiler } from "./src/filing/filer.js";
 import { createFilingHostClient } from "./src/filing/host-client.js";
@@ -18,8 +19,12 @@ import {
   reopenItemsForUnarchivedThread,
 } from "./src/lifecycle/archive.js";
 import { createBackfill } from "./src/lifecycle/backfill.js";
-import { createIdleHandler } from "./src/lifecycle/idle.js";
+import { createIdleHandler, isInboxThread } from "./src/lifecycle/idle.js";
 import { createThreadModelClient } from "./src/model/client.js";
+import { announceBlockers } from "./src/notifications/announce.js";
+import { parsePicker } from "./src/pending/picker.js";
+import { createSdkPickerSource } from "./src/pending/source.js";
+import { createPickerSync } from "./src/pending/sync.js";
 import { createPushNotifier } from "./src/notifications/push.js";
 import { createVerifiedPushes } from "./src/notifications/verified.js";
 import { createPrActions } from "./src/prs/actions.js";
@@ -75,6 +80,44 @@ export default async function plugin(bb: BbPluginApi) {
   const notifications = createPushNotifier(bb);
   const threadTitles = createSdkThreadTitles(bb);
 
+  const pickers = createPickerSync({
+    store,
+    source: createSdkPickerSource(bb),
+    log: bb.log,
+    changed: () => {
+      bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
+    },
+  });
+
+  const announceQuestions = async (
+    thread: { id: string; title: string | null },
+    blockers: readonly NewBlocker[],
+  ): Promise<void> => {
+    if (blockers.length === 0) return;
+    const shelved = await shelvedIds().catch(() => null);
+    if (shelved !== null && shelved.has(thread.id)) return;
+    await announceBlockers(
+      { store, notify: notifications, log: bb.log },
+      thread,
+      blockers,
+    );
+  };
+
+  const announceQuestionsOf = async (
+    blockers: readonly NewBlocker[],
+  ): Promise<void> => {
+    const byThread = new Map<string, NewBlocker[]>();
+    for (const blocker of blockers) {
+      const found = byThread.get(blocker.threadId);
+      if (found === undefined) byThread.set(blocker.threadId, [blocker]);
+      else found.push(blocker);
+    }
+    for (const [threadId, threadBlockers] of byThread) {
+      const title = await threadTitles.title(threadId).catch(() => null);
+      await announceQuestions({ id: threadId, title }, threadBlockers);
+    }
+  };
+
   const extraction: ExtractionDeps = {
     store,
     model: createThreadModelClient(bb),
@@ -107,6 +150,7 @@ export default async function plugin(bb: BbPluginApi) {
     extraction,
     notifications,
     verification,
+    pickers,
     log: bb.log,
   });
 
@@ -244,6 +288,41 @@ export default async function plugin(bb: BbPluginApi) {
     bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
   });
 
+  const recordQuestions = async (thread: {
+    id: string;
+    title: string | null;
+    titleFallback?: string | null;
+  }): Promise<void> => {
+    const outcome = await pickers.sync(thread.id);
+    await announceQuestions(
+      { id: thread.id, title: thread.title ?? thread.titleFallback ?? null },
+      outcome.newBlockers,
+    );
+  };
+
+  bb.events.on("interaction.pending", async ({ thread, interaction }) => {
+    if (!isInboxThread(thread, bb.pluginId)) return;
+    if (parsePicker(interaction) === undefined) return;
+    try {
+      await recordQuestions(thread);
+    } catch (error: unknown) {
+      bb.log.warn(
+        `thread-inbox could not record ${thread.id}'s question picker: ${errorMessage(error)}`,
+      );
+    }
+  });
+
+  bb.events.on("thread.active", async ({ thread }) => {
+    if (!isInboxThread(thread, bb.pluginId)) return;
+    try {
+      await recordQuestions(thread);
+    } catch (error: unknown) {
+      bb.log.warn(
+        `thread-inbox could not reconcile ${thread.id}'s question pickers: ${errorMessage(error)}`,
+      );
+    }
+  });
+
   bb.events.on("thread.archived", async ({ thread }) => {
     await closeItemsForArchivedThread(
       { store, log: bb.log },
@@ -304,6 +383,7 @@ export default async function plugin(bb: BbPluginApi) {
   const backfill = createBackfill({
     source: createSdkThreadSource(bb, bb.pluginId),
     extraction,
+    pickers,
     verification,
     log: bb.log,
   });
@@ -323,6 +403,42 @@ export default async function plugin(bb: BbPluginApi) {
         bb.log.warn(`thread-inbox backfill failed: ${errorMessage(error)}`);
       }
     },
+  });
+
+  bb.background.service("picker-reconcile", {
+    async start() {
+      try {
+        const threads = await createSdkThreadSource(
+          bb,
+          bb.pluginId,
+        ).listOpenThreads();
+        const report = await pickers.reconcile(
+          threads.map((thread) => thread.id),
+        );
+        bb.log.info(
+          `thread-inbox pickers: ${String(report.created)} recorded, ${String(report.closed)} closed, ${String(report.failed)} unreadable, across ${String(report.threads)} open threads`,
+        );
+      } catch (error: unknown) {
+        bb.log.warn(
+          `thread-inbox question pickers failed: ${errorMessage(error)}`,
+        );
+      }
+    },
+  });
+
+  bb.background.schedule("picker-reconcile", "*/5 * * * *", async () => {
+    try {
+      const report = await pickers.reconcile();
+      if (report.created + report.closed + report.updated === 0) return;
+      bb.log.info(
+        `thread-inbox pickers: ${String(report.created)} recorded, ${String(report.updated)} refreshed, ${String(report.closed)} closed`,
+      );
+      await announceQuestionsOf(report.newBlockers);
+    } catch (error: unknown) {
+      bb.log.warn(
+        `thread-inbox question pickers failed: ${errorMessage(error)}`,
+      );
+    }
   });
 
   bb.background.service("verification", {
