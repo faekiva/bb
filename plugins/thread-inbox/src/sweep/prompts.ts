@@ -163,8 +163,11 @@ checkout <path>"}]}
 - Use "resolved-elsewhere" when someone or something did the work, and "moot"
   when the thing it concerned does not exist or no longer matters in the
   user's setup.
-- "source" must name the material you relied on. An entry with no source is
-  discarded.
+- "source" must be copied from the material above, in that exact form: the
+  commit's id as listed, a later thread's id, a changelog event's seq, or one
+  of the inspected paths. A citation that is not in the material is thrown
+  away and its item stays open, so never invent one: not a commit id you
+  remember, not a sha you guess at, not a path nobody inspected.
 - Return {"closed":[]} when nothing is resolved. That is the common answer.`;
 
 export interface StaleVerdict {
@@ -172,6 +175,31 @@ export interface StaleVerdict {
   how: "resolved-elsewhere" | "moot";
   evidence: string;
   source: string;
+}
+
+export const CITATION_KINDS = [
+  "commit",
+  "thread",
+  "event",
+  "checkout",
+] as const;
+export type CitationKind = (typeof CITATION_KINDS)[number];
+
+export interface Citation {
+  kind: CitationKind;
+  value: string;
+}
+
+const CITATION = /^(commit|thread|event|checkout)\s+(\S.*)$/iu;
+
+export function parseCitation(raw: string): Citation | undefined {
+  const match = CITATION.exec(raw.trim());
+  if (match === null) return undefined;
+  const kind = match[1]?.toLowerCase();
+  const value = (match[2] ?? "").trim().replace(/[.,;:]+$/u, "");
+  if (value === "") return undefined;
+  if (!CITATION_KINDS.some((candidate) => candidate === kind)) return undefined;
+  return { kind: kind as CitationKind, value };
 }
 
 const STALE_HOWS = ["resolved-elsewhere", "moot"] as const;
