@@ -2,7 +2,7 @@ import {
   createFakePluginHost,
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import plugin from "../server.js";
 import {
   createPluginStorageStore,
@@ -34,6 +34,12 @@ describe("given a plugin loaded into a fake bb host", () => {
       pluginId: "thread-inbox",
       sdk: {
         threads: {
+          send: async () => ({
+            ok: true,
+            delivery: "sent",
+            messageSequence: 1,
+          }),
+          fork: async () => makeThreadResponse({ id: "thr-child" }),
           spawn: async () => ({ id: `thr-worker-${++workers}` }),
           wait: async () => ({
             matched: true,
@@ -158,17 +164,17 @@ describe("given a plugin loaded into a fake bb host", () => {
       ],
     });
 
-    expect(threadsOf(await harness.behavior.callRpc("threads_list", {}))).toEqual(
-      [
-        { id: "thr-1", title: "Ship it", parentThreadId: null, shelved: false },
-        {
-          id: "thr-2",
-          title: "Untitled child",
-          parentThreadId: "thr-1",
-          shelved: false,
-        },
-      ],
-    );
+    expect(
+      threadsOf(await harness.behavior.callRpc("threads_list", {})),
+    ).toEqual([
+      { id: "thr-1", title: "Ship it", parentThreadId: null, shelved: false },
+      {
+        id: "thr-2",
+        title: "Untitled child",
+        parentThreadId: "thr-1",
+        shelved: false,
+      },
+    ]);
   });
 
   it("then a shelved thread is reported shelved until it is unshelved again", async () => {
@@ -195,8 +201,7 @@ describe("given a plugin loaded into a fake bb host", () => {
     });
 
     expect(
-      threadsOf(await harness.behavior.callRpc("threads_list", {}))[0]
-        ?.shelved,
+      threadsOf(await harness.behavior.callRpc("threads_list", {}))[0]?.shelved,
     ).toBe(true);
 
     await store.appendEvent({
@@ -206,8 +211,7 @@ describe("given a plugin loaded into a fake bb host", () => {
     });
 
     expect(
-      threadsOf(await harness.behavior.callRpc("threads_list", {}))[0]
-        ?.shelved,
+      threadsOf(await harness.behavior.callRpc("threads_list", {}))[0]?.shelved,
     ).toBe(false);
   });
 
@@ -249,7 +253,9 @@ describe("given a plugin loaded into a fake bb host", () => {
       ["ask", "find", "offer", "pr", "status", "your-task"].sort(),
     );
     expect(items.every((item) => item.threadId === "thr-1")).toBe(true);
-    expect(itemsOf(await harness.behavior.callRpc("items_list", {}))).toHaveLength(6);
+    expect(
+      itemsOf(await harness.behavior.callRpc("items_list", {})),
+    ).toHaveLength(6);
     expect(
       eventsOf(await harness.behavior.callRpc("changelog_list", {})),
     ).toEqual([]);
@@ -334,8 +340,18 @@ describe("given a plugin loaded into a fake bb host", () => {
   it("then installing extracts the latest reply of every open thread", async () => {
     const { harness } = await load({
       listed: [
-        { id: "thr-1", projectId: "proj-1", title: "Ship it", originPluginId: null },
-        { id: "thr-2", projectId: "proj-1", title: "Fix it", originPluginId: null },
+        {
+          id: "thr-1",
+          projectId: "proj-1",
+          title: "Ship it",
+          originPluginId: null,
+        },
+        {
+          id: "thr-2",
+          projectId: "proj-1",
+          title: "Fix it",
+          originPluginId: null,
+        },
       ],
       replies: {
         "thr-1": "reply one",
@@ -352,9 +368,7 @@ describe("given a plugin loaded into a fake bb host", () => {
     const items = itemsOf(
       await harness.behavior.callRpc("items_list", { status: "all" }),
     );
-    expect(
-      items.map((item) => [item.threadId, item.text]).sort(),
-    ).toEqual([
+    expect(items.map((item) => [item.threadId, item.text]).sort()).toEqual([
       ["thr-1", "Where thr-1 stands."],
       ["thr-2", "Where thr-2 stands."],
     ]);
@@ -363,7 +377,12 @@ describe("given a plugin loaded into a fake bb host", () => {
   it("then a bundled plugin's first load backfills once and remembers that it did", async () => {
     const { harness } = await load({
       listed: [
-        { id: "thr-1", projectId: "proj-1", title: "Ship it", originPluginId: null },
+        {
+          id: "thr-1",
+          projectId: "proj-1",
+          title: "Ship it",
+          originPluginId: null,
+        },
       ],
       replies: { "thr-1": "reply one" },
       modelReplies: [
@@ -380,5 +399,202 @@ describe("given a plugin loaded into a fake bb host", () => {
     expect(
       itemsOf(await harness.behavior.callRpc("items_list", {})),
     ).toHaveLength(1);
+  });
+});
+
+describe("given an open Ask with recommended answers", () => {
+  const hosts: ReturnType<typeof createFakePluginHost>[] = [];
+
+  const load = async () => {
+    const host = createFakePluginHost({
+      pluginId: "thread-inbox",
+      sdk: {
+        threads: {
+          send: async () => ({
+            ok: true,
+            delivery: "sent",
+            messageSequence: 1,
+          }),
+          fork: async () => makeThreadResponse({ id: "thr-child" }),
+          list: async () => [],
+        },
+      },
+    });
+    hosts.push(host);
+    await plugin(host.bb);
+    const store = createPluginStorageStore({
+      db: host.bb.storage.database() as unknown as PluginDatabase,
+    });
+    const item = await store.createItem({
+      threadId: "thr-1",
+      kind: "ask",
+      text: "Which database should the migration use?",
+      answers: [
+        {
+          label: "Postgres",
+          text: "Use the shared Postgres.",
+          route: "thread",
+        },
+        { label: "SQLite", text: "Keep it local.", route: "child" },
+      ],
+    });
+    return { host, store, item };
+  };
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    for (const host of hosts.splice(0)) await host.harness.lifecycle.dispose();
+  });
+
+  it("then pressing an answer sends nothing until the three-second window closes, then steers the thread once", async () => {
+    const { host, item } = await load();
+    vi.useFakeTimers();
+
+    const result = await host.harness.behavior.callRpc("answer_send", {
+      itemId: item.id,
+      text: "Use the shared Postgres.",
+      route: "thread",
+    });
+
+    expect(result).toEqual({
+      pending: {
+        itemId: item.id,
+        threadId: "thr-1",
+        text: "Use the shared Postgres.",
+        route: "thread",
+        pressedAt: expect.any(String),
+        undoUntil: expect.any(String),
+      },
+    });
+    expect(host.harness.inspection.sdk.callsTo("threads.send")).toEqual([]);
+    expect(host.harness.inspection.sdk.callsTo("threads.fork")).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(host.harness.inspection.sdk.callsTo("threads.send")).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(host.harness.inspection.sdk.callsTo("threads.send")).toEqual([
+      [
+        {
+          threadId: "thr-1",
+          input: [
+            { type: "text", text: "Use the shared Postgres.", mentions: [] },
+          ],
+          mode: "steer-if-active",
+        },
+      ],
+    ]);
+    expect(host.harness.inspection.sdk.callsTo("threads.fork")).toEqual([]);
+    expect(
+      eventsOf(await host.harness.behavior.callRpc("changelog_list", {})),
+    ).toEqual([
+      expect.objectContaining({
+        kind: "answer-sent",
+        threadId: "thr-1",
+        itemId: item.id,
+      }),
+    ]);
+    expect(host.harness.realtimeSignals).toContainEqual({
+      channel: "thread-inbox",
+      payload: { changed: "answers" },
+    });
+  });
+
+  it("then Undo inside the window means no message and no child", async () => {
+    const { host, item } = await load();
+    vi.useFakeTimers();
+
+    await host.harness.behavior.callRpc("answer_send", {
+      itemId: item.id,
+      text: "Use the shared Postgres.",
+      route: "thread",
+    });
+    expect(await host.harness.behavior.callRpc("answers_pending", {})).toEqual({
+      answers: [
+        expect.objectContaining({ itemId: item.id, threadId: "thr-1" }),
+      ],
+    });
+
+    expect(
+      await host.harness.behavior.callRpc("answer_undo", { itemId: item.id }),
+    ).toEqual({ undone: true });
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(host.harness.inspection.sdk.callsTo("threads.send")).toEqual([]);
+    expect(host.harness.inspection.sdk.callsTo("threads.fork")).toEqual([]);
+    expect(
+      eventsOf(await host.harness.behavior.callRpc("changelog_list", {})),
+    ).toEqual([]);
+    expect(await host.harness.behavior.callRpc("answers_pending", {})).toEqual({
+      answers: [],
+    });
+  });
+
+  it("then a child-route answer forks a child from the thread and says so in the changelog", async () => {
+    const { host, item } = await load();
+    vi.useFakeTimers();
+
+    await host.harness.behavior.callRpc("answer_send", {
+      itemId: item.id,
+      text: "Keep it local.",
+      route: "child",
+    });
+    await vi.advanceTimersByTimeAsync(3_000);
+
+    expect(host.harness.inspection.sdk.callsTo("threads.send")).toEqual([]);
+    expect(host.harness.inspection.sdk.callsTo("threads.fork")).toEqual([
+      [
+        {
+          sourceThreadId: "thr-1",
+          input: [{ type: "text", text: "Keep it local.", mentions: [] }],
+          origin: "plugin",
+          originPluginId: "thread-inbox",
+        },
+      ],
+    ]);
+    expect(
+      eventsOf(await host.harness.behavior.callRpc("changelog_list", {})),
+    ).toEqual([
+      expect.objectContaining({
+        kind: "child-started",
+        threadId: "thr-1",
+        itemId: item.id,
+        reason: 'Started child thread thr-child: "Keep it local."',
+      }),
+    ]);
+  });
+
+  it("then an item that is no longer open refuses the press instead of scheduling anything", async () => {
+    const { host, store, item } = await load();
+    await store.closeItem(item.id, { how: "answered", evidence: "settled" });
+    vi.useFakeTimers();
+
+    await expect(
+      host.harness.behavior.callRpc("answer_send", {
+        itemId: item.id,
+        text: "Use the shared Postgres.",
+        route: "thread",
+      }),
+    ).rejects.toThrow(/already closed/);
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(host.harness.inspection.sdk.callsTo("threads.send")).toEqual([]);
+  });
+
+  it("then the undo window is three seconds wide as reported on the wire", async () => {
+    const { host, item } = await load();
+
+    const result = (await host.harness.behavior.callRpc("answer_send", {
+      itemId: item.id,
+      text: "Use the shared Postgres.",
+      route: "thread",
+    })) as { pending: { pressedAt: string; undoUntil: string } };
+
+    expect(
+      Date.parse(result.pending.undoUntil) -
+        Date.parse(result.pending.pressedAt),
+    ).toBe(3_000);
+    await host.harness.behavior.callRpc("answer_undo", { itemId: item.id });
   });
 });
