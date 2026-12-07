@@ -3,6 +3,7 @@ import {
   type ExtractionDeps,
   extractThreadItems,
 } from "../extraction/extract.js";
+import type { VerificationLauncher } from "./idle.js";
 
 const DEFAULT_CONCURRENCY = 4;
 
@@ -21,6 +22,7 @@ export interface BackfillDeps {
   source: ThreadSource;
   extraction: ExtractionDeps;
   log: { warn(message: string): void; info?(message: string): void };
+  verification?: VerificationLauncher;
   concurrency?: number;
 }
 
@@ -88,6 +90,7 @@ export function createBackfill(deps: BackfillDeps): Backfill {
     deps.log.info?.(
       `backfill extracted ${report.extracted} of ${report.threads} open threads: ${report.created} items added, ${report.closed} closed, ${report.skipped} skipped, ${report.failed} failed`,
     );
+    deps.verification?.start();
     return report;
   };
 }

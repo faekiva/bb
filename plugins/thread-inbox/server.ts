@@ -19,6 +19,8 @@ import { readExtractionModels, settingsDescriptors } from "./src/settings.js";
 import { hasRunBackfill, markBackfillRan } from "./src/store/kv.js";
 import { openPluginStorage } from "./src/store/plugin-storage.js";
 import { createSdkThreadSource } from "./src/threads.js";
+import { createSdkVerifierThreads } from "./src/verification/threads.js";
+import { createClaimVerifier } from "./src/verification/verify.js";
 
 export default async function plugin(bb: BbPluginApi) {
   const store = openPluginStorage(bb);
@@ -33,10 +35,22 @@ export default async function plugin(bb: BbPluginApi) {
     log: bb.log,
   };
 
+  const verification = createClaimVerifier({
+    store,
+    threads: createSdkVerifierThreads(bb, {
+      model: async () => (await readExtractionModels(settings)).unfocused,
+    }),
+    log: bb.log,
+    changed: () => {
+      bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
+    },
+  });
+
   const idle = createIdleHandler({
     pluginId: bb.pluginId,
     extraction,
     notifications: createPushNotifier(bb),
+    verification,
     log: bb.log,
   });
 
@@ -97,6 +111,7 @@ export default async function plugin(bb: BbPluginApi) {
   const backfill = createBackfill({
     source: createSdkThreadSource(bb, bb.pluginId),
     extraction,
+    verification,
     log: bb.log,
   });
 
@@ -113,6 +128,16 @@ export default async function plugin(bb: BbPluginApi) {
         await markBackfillRan(bb);
       } catch (error: unknown) {
         bb.log.warn(`thread-inbox backfill failed: ${errorMessage(error)}`);
+      }
+    },
+  });
+
+  bb.background.service("verification", {
+    async start() {
+      try {
+        await verification.verifyPending();
+      } catch (error: unknown) {
+        bb.log.warn(`thread-inbox premise checks failed: ${errorMessage(error)}`);
       }
     },
   });
