@@ -23,6 +23,7 @@ export interface ShelfState {
     titles: ReadonlyMap<string, string>,
   ): Promise<boolean>;
   recordUnshelved(threadId: string): Promise<boolean>;
+  keepShelved(threadId: string, day: string): Promise<void>;
   forgetResurfacing(threadId: string): Promise<void>;
   read(): Promise<StoredSweepState>;
   write(next: StoredSweepState): Promise<void>;
@@ -197,6 +198,14 @@ export function createShelfState(deps: ShelfStoreDeps): ShelfState {
 
     async forgetResurfacing(threadId) {
       await deps.state.write(withoutResurfacing(await deps.state.read(), threadId));
+    },
+
+    async keepShelved(threadId, day) {
+      const state = await deps.state.read();
+      await deps.state.write({
+        ...withoutResurfacing(state, threadId),
+        resurfacedOn: { ...state.resurfacedOn, [threadId]: day },
+      });
     },
 
     read: () => deps.state.read(),
