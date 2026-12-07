@@ -10,6 +10,7 @@ import {
 import { createBackfill } from "./src/lifecycle/backfill.js";
 import { createIdleHandler } from "./src/lifecycle/idle.js";
 import { createThreadModelClient } from "./src/model/client.js";
+import { createPushNotifier } from "./src/notifications/push.js";
 import { listInboxThreads } from "./src/read/inbox-threads.js";
 import { inboxRpcContract, toJson } from "./src/rpc.js";
 import { readExtractionModels, settingsDescriptors } from "./src/settings.js";
@@ -33,6 +34,7 @@ export default async function plugin(bb: BbPluginApi) {
   const idle = createIdleHandler({
     pluginId: bb.pluginId,
     extraction,
+    notifications: createPushNotifier(bb),
     log: bb.log,
   });
 
