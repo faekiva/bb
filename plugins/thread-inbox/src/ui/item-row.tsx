@@ -23,7 +23,6 @@ export function ItemRow({
   onOpenThreadInbox,
 }: ItemRowProps) {
   const verification = verificationBadge(item);
-  const answerable = item.answers.length > 0;
   return (
     <li
       data-item-id={item.id}
@@ -38,11 +37,6 @@ export function ItemRow({
         />
         <div className="min-w-0 flex-1">
           <p className="text-xs leading-5 text-foreground">{item.text}</p>
-          {answerable || item.detail === undefined ? null : (
-            <p className="text-2xs leading-4 text-muted-foreground">
-              {item.detail}
-            </p>
-          )}
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
             {showKind ? (
               <span className="text-subtle-foreground">
@@ -81,7 +75,7 @@ export function ItemRow({
               </span>
             )}
           </div>
-          {answerable ? <ItemAnswers item={item} actions={answers} /> : null}
+          <ItemAnswers item={item} actions={answers} />
         </div>
         <button
           type="button"
