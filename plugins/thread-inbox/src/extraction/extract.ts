@@ -4,10 +4,10 @@ import type { ExtractionModels } from "../settings.js";
 import type {
   InboxStore,
   Item,
-  ItemKind,
   ItemPatch,
   NewItem,
 } from "../store/types.js";
+import { type NewBlocker, isBlockingItemKind } from "./blocking.js";
 import { buildExtractionPrompt } from "./prompt.js";
 import { type ExtractedItem, parseExtractionOutput } from "./schema.js";
 
@@ -39,9 +39,8 @@ export interface ExtractionOutcome {
   closed: number;
   carriedOver: number;
   dropped: number;
+  newBlockers: NewBlocker[];
 }
-
-const BLOCKING_KINDS: ReadonlySet<ItemKind> = new Set(["ask", "your-task"]);
 
 export async function extractThreadItems(
   deps: ExtractionDeps,
@@ -57,6 +56,7 @@ export async function extractThreadItems(
     closed: 0,
     carriedOver: 0,
     dropped: 0,
+    newBlockers: [],
   };
 
   const text = reply.trim();
@@ -98,6 +98,25 @@ export async function extractThreadItems(
   const openById = new Map(openItems.map((item) => [item.id, item]));
   const closedNow = new Set<string>();
   const touched = new Set<string>();
+  const blockingBefore = new Set(
+    openItems
+      .filter((item) => item.blocking && isBlockingItemKind(item.kind))
+      .map((item) => item.id),
+  );
+  const recordedBlockers = new Set<string>();
+
+  const recordBlocker = (item: Item): void => {
+    if (item.status !== "open") return;
+    if (!item.blocking || !isBlockingItemKind(item.kind)) return;
+    if (blockingBefore.has(item.id) || recordedBlockers.has(item.id)) return;
+    recordedBlockers.add(item.id);
+    outcome.newBlockers.push({
+      itemId: item.id,
+      threadId: item.threadId,
+      kind: item.kind,
+      text: item.text,
+    });
+  };
 
   for (const closure of parsed.closed) {
     const item = openById.get(closure.id);
@@ -118,13 +137,18 @@ export async function extractThreadItems(
       const created = await deps.store.createItem(toNewItem(target.id, entry));
       outcome.created += 1;
       if (created.kind === "status") statusIds.add(created.id);
+      recordBlocker(created);
       continue;
     }
     if (touched.has(rewritten.id)) continue;
-    await deps.store.updateItem(rewritten.id, patchFor(entry, rewritten, at));
+    const updated = await deps.store.updateItem(
+      rewritten.id,
+      patchFor(entry, rewritten, at),
+    );
     touched.add(rewritten.id);
     outcome.updated += 1;
     if (rewritten.kind === "status") statusIds.add(rewritten.id);
+    recordBlocker(updated);
   }
 
   if (statusIds.size > 0) {
@@ -186,7 +210,7 @@ function toNewItem(threadId: string, entry: ExtractedItem): NewItem {
     kind: entry.kind,
     text: entry.text,
     answers: entry.answers,
-    blocking: entry.blocking === true && BLOCKING_KINDS.has(entry.kind),
+    blocking: entry.blocking === true && isBlockingItemKind(entry.kind),
     ...(entry.detail === undefined ? {} : { detail: entry.detail }),
     ...(entry.premise === undefined ? {} : { premise: entry.premise }),
   };
@@ -196,7 +220,7 @@ function patchFor(entry: ExtractedItem, existing: Item, at: string): ItemPatch {
   const patch: ItemPatch = { text: entry.text, lastSeenAt: at };
   if (entry.answers.length > 0) patch.answers = entry.answers;
   if (entry.blocking !== undefined) {
-    patch.blocking = entry.blocking && BLOCKING_KINDS.has(entry.kind);
+    patch.blocking = entry.blocking && isBlockingItemKind(entry.kind);
   }
   if (entry.detail !== undefined) patch.detail = entry.detail;
   if (entry.premise !== undefined) patch.premise = entry.premise;
