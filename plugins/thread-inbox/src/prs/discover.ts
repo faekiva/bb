@@ -34,6 +34,7 @@ export interface PrTarget {
   readonly hostId: string;
   readonly path: string;
   readonly branch: string;
+  readonly number?: number;
 }
 
 export interface LinkedPullRequest {
@@ -91,6 +92,7 @@ export async function observePullRequestTargets(
           targets: chunk.map((target) => ({
             path: target.path,
             branch: target.branch,
+            ...(target.number === undefined ? {} : { number: target.number }),
           })),
         });
         results = output.results;
@@ -107,7 +109,8 @@ export async function observePullRequestTargets(
         const result = results.find(
           (candidate) =>
             candidate.path === target.path &&
-            candidate.branch === target.branch,
+            candidate.branch === target.branch &&
+            (candidate.number ?? null) === (target.number ?? null),
         );
         if (result === undefined) continue;
         if (result.problem !== null) {
@@ -178,6 +181,7 @@ export async function discoverLinkedPullRequests(
       hostId: workspace.hostId,
       path: workspace.path,
       branch: entry.ref.branch,
+      number: entry.ref.number,
     });
   }
   return observePullRequestTargets(deps, targets);
