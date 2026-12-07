@@ -8,10 +8,12 @@ import {
 } from "../ui/inbox-data.js";
 import { PANEL_PATH } from "../ui/route.js";
 import { ThreadGroups } from "../ui/thread-groups.js";
+import { useAnswerActions } from "../ui/use-answers.js";
 import { useInboxSnapshot } from "../ui/use-inbox.js";
 
 export function ThreadView({ threadId }: { threadId: string }) {
   const snapshot = useInboxSnapshot();
+  const answers = useAnswerActions(snapshot.pending, snapshot.refetch);
   const navigate = useBbNavigate();
 
   const openThread = useCallback(
@@ -84,6 +86,7 @@ export function ThreadView({ threadId }: { threadId: string }) {
           {snapshot.status === "ready" && node !== null ? (
             <ThreadGroups
               nodes={[node]}
+              answers={answers}
               onOpenThread={openThread}
               onOpenThreadInbox={openThreadInbox}
             />

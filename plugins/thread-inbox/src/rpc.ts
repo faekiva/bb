@@ -1,5 +1,11 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import {
+  answerPressSchema,
+  answerUndoInputSchema,
+  answersPendingQuerySchema,
+  pendingAnswerSchema,
+} from "./answers/types.js";
 import { focusReportSchema } from "./focus.js";
 import {
   inboxThreadQuerySchema,
@@ -31,5 +37,17 @@ export const inboxRpcContract = defineRpcContract({
   focus_report: {
     input: focusReportSchema,
     output: z.object({ focusedThreadIds: z.array(z.string()) }),
+  },
+  answer_send: {
+    input: answerPressSchema,
+    output: z.object({ pending: pendingAnswerSchema }),
+  },
+  answer_undo: {
+    input: answerUndoInputSchema,
+    output: z.object({ undone: z.boolean() }),
+  },
+  answers_pending: {
+    input: answersPendingQuerySchema,
+    output: z.object({ answers: z.array(pendingAnswerSchema) }),
   },
 });
