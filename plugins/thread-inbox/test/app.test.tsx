@@ -589,3 +589,119 @@ describe("given an Ask whose extraction recommended an answer", () => {
     slot.unmount();
   });
 });
+
+describe("given an extracted item that came back with no suggested answers", () => {
+  const data: InboxData = {
+    items: [
+      item({
+        id: "i-no-answers",
+        threadId: "thr-migration",
+        kind: "ask",
+        text: "Which environment should the backfill run against?",
+        detail:
+          "The reply names both staging and production, so it needs a choice before it can start.",
+        answers: [],
+      }),
+    ],
+    threads: [thread("thr-migration", "Migrate to Postgres")],
+    events: NOTHING,
+  };
+
+  async function card(slot: {
+    findByText(text: string): Promise<HTMLElement>;
+  }) {
+    const text = await slot.findByText(
+      "Which environment should the backfill run against?",
+    );
+    const found = text.closest<HTMLElement>("[data-item-id]");
+    if (found === null) throw new Error("the item rendered no row");
+    return found;
+  }
+
+  it("then it still offers the free-text reply and Explain, and Explain says why there are no buttons", async () => {
+    const slot = renderPanel("", data);
+    const row = await card(slot);
+
+    expect(row.querySelectorAll("[data-answer-press]")).toHaveLength(0);
+    expect(within(row).getByLabelText("Answer in your own words")).toBeTruthy();
+    expect(within(row).getByText("Explain")).toBeTruthy();
+
+    fireEvent.click(within(row).getByText("Explain"));
+
+    expect(
+      within(row).getByText(
+        "The reply names both staging and production, so it needs a choice before it can start.",
+      ),
+    ).toBeTruthy();
+    expect(
+      within(row).getByText(
+        "Its reply suggested no answer, so say it in your own words.",
+      ),
+    ).toBeTruthy();
+    expect(
+      row.querySelector("[data-explain-no-answers]"),
+    ).toBeTruthy();
+
+    slot.unmount();
+  });
+
+  it("then an answer typed into it is sent to the thread", async () => {
+    const slot = renderAnsweringPanel("", data);
+    const row = await card(slot);
+
+    fireEvent.change(within(row).getByLabelText("Answer in your own words"), {
+      target: { value: "Run it against staging first." },
+    });
+    fireEvent.click(within(row).getByText("Send"));
+
+    expect(
+      slot.inspection.rpcCalls.filter((call) => call.method === "answer_send"),
+    ).toEqual([
+      {
+        method: "answer_send",
+        input: {
+          itemId: "i-no-answers",
+          text: "Run it against staging first.",
+          route: "thread",
+        },
+      },
+    ]);
+
+    slot.unmount();
+  });
+});
+
+describe("given an item whose reply offered nothing to explain and no answers", () => {
+  const data: InboxData = {
+    items: [
+      item({
+        id: "i-bare",
+        threadId: "thr-migration",
+        kind: "your-task",
+        text: "Sign in to the registry.",
+        answers: [],
+      }),
+    ],
+    threads: [thread("thr-migration", "Migrate to Postgres")],
+    events: NOTHING,
+  };
+
+  it("then Explain is still there and its panel is honest about having nothing more", async () => {
+    const slot = renderPanel("", data);
+    const text = await slot.findByText("Sign in to the registry.");
+    const row = text.closest<HTMLElement>("[data-item-id]");
+    if (row === null) throw new Error("the item rendered no row");
+
+    fireEvent.click(within(row).getByText("Explain"));
+
+    expect(row.querySelector("[data-explain]")).toBeTruthy();
+    expect(
+      within(row).getByText(
+        "Its reply suggested no answer, so say it in your own words.",
+      ),
+    ).toBeTruthy();
+    expect(within(row).getByLabelText("Answer in your own words")).toBeTruthy();
+
+    slot.unmount();
+  });
+});

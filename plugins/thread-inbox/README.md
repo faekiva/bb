@@ -40,7 +40,7 @@ next.
 | `src/ui/use-inbox.ts` | The four reads behind one snapshot (items, threads, events, pending answers), the realtime refetch, and the navigation badge. |
 | `src/ui/answers.ts` | The pure answering helpers: the two route labels, flipping a route, resolving per-answer route overrides, and the explanation a row can open. |
 | `src/ui/use-answers.ts` | Press and Undo over the rpc contract, plus the pending lookup a row reads. |
-| `src/ui/item-answers.tsx` | The composer on an answerable row: concrete answers with their route labels and flips, the free-text reply, Explain, the pending line with Undo, and the result notice. |
+| `src/ui/item-answers.tsx` | The composer on every row: the suggested answers (when extraction gave any) with their route labels and flips, the free-text reply, Explain, the pending line with Undo, and the result notice. |
 | `src/ui/*` (rest) | Presentation only: `item-row`, `thread-groups`, `changelog-list`, `kinds` labels and icons, `events` labels and relative times, `route` subPath parsing, `types` derived from the rpc contract. |
 | `test/store-contract.ts` | The shared contract suite; every backend runs it unchanged. |
 | `test/server.test.ts` | The whole plugin through the bb plugin test harness: idles, focus, archive, install backfill, the thread read, the realtime refresh, and the answer boundary (press, three-second window, Undo, fork, closed item) against the fake host's `threads.send` / `threads.fork`. |
@@ -75,12 +75,14 @@ it too, with `{ changed: "answers" }`.
 
 ### Answering an item
 
-An item that came back with answers gets a composer under its text: one button
-per answer with the recommended one first, each carrying its route label
-(`Goes to the thread` or `Starts a child thread`) and a flip control, then a
-free-text reply with its own flip, then `Explain`, which opens the item's
-longer explanation, the premise it rests on and the exact message each answer
-sends. Pressing anything calls `answer_send`, which only *schedules*: the
+Every item row carries a composer under its text, whether or not extraction
+suggested answers for it: one button per suggested answer with the recommended
+one first, each carrying its route label (`Goes to the thread` or `Starts a
+child thread`) and a flip control, then a free-text reply with its own flip,
+then `Explain`, which opens the item's longer explanation, the premise it rests
+on and the exact message each answer sends — or says plainly that the reply
+suggested no answer, so the list is absent and the free text is the way in.
+Pressing anything calls `answer_send`, which only *schedules*: the
 answer is delivered three seconds later, and `Undo` in that window calls
 `answer_undo` and leaves no message and no child behind. `answers_pending` is
 how a row knows to show the pending line, so the Undo survives a remount. The
@@ -116,7 +118,12 @@ backend publishes `{ changed: "answers" }` on press, on undo and on delivery.
   `child` forks. Extraction's suggestion is only the initial value.
 - **Explain costs no model call.** It reveals what extraction already
   captured — the item's `detail`, its `premise` and each answer's exact text —
-  so opening it is instant and never sends anything.
+  so opening it is instant and never sends anything. It is on every row, so an
+  item with `answers: []` still has somewhere to explain itself.
+- **Answering never depends on suggested answers.** The suggested-answer list
+  is the only conditional part of the composer; the free-text reply, its route
+  and Explain are present for every item, because extraction defaults a reply
+  with no answers to an empty list.
 - **Pending answers live in memory.** A bb restart inside the three-second
   window drops that press instead of sending it late; a durable queue would
   have to replay an answer whose thread state has moved on.
