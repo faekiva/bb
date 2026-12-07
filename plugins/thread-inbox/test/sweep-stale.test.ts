@@ -320,3 +320,82 @@ describe("given the model that judges stale items", () => {
     expect(closed).toEqual([]);
   });
 });
+
+describe("given a thread whose pull request item is old", () => {
+  const pullRequest = {
+    forge: "github" as const,
+    host: "github.com",
+    repo: "faekiva/bb",
+    number: 21,
+    url: "https://github.com/faekiva/bb/pull/21",
+    title: "Thread inbox PRs",
+    branch: "bb/pr",
+    baseBranch: "main",
+  };
+
+  function prItem() {
+    return oldItem({ id: "item-pr", kind: "pr", text: "PR #21 is open." });
+  }
+
+  it("then it is never a stale candidate, however old it is", () => {
+    expect(staleCandidates([prItem()], NOW)).toEqual([]);
+    expect(
+      staleCandidates(
+        [prItem(), sweepItem({ id: "item-status", kind: "status", text: "x" })],
+        NOW,
+      ),
+    ).toEqual([]);
+  });
+
+  it("then a verdict naming it is refused and the item stays open", async () => {
+    const { store, closed } = recordingStore();
+    const warnings: string[] = [];
+
+    const outcome = await closeStaleThreadItems(
+      {
+        store,
+        facts: createFakeFacts(),
+        judge: {
+          verdicts: async () => [
+            {
+              itemId: "item-pr",
+              how: "moot",
+              evidence: "That work does not matter any more.",
+              source: "commit deadbeef",
+            },
+          ],
+        },
+        now: () => NOW,
+        log: { warn: (message) => warnings.push(message) },
+      },
+      {
+        thread: THREAD,
+        items: [{ ...prItem(), pullRequest }],
+        descendants: [],
+        descendantItems: new Map(),
+      },
+    );
+
+    expect(outcome).toMatchObject({ considered: 0, closed: 0 });
+    expect(closed).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("then the brief says a pull request is not the judge's to close", () => {
+    const prompt = buildStalePrompt({
+      facts: {
+        thread: THREAD,
+        items: [oldItem({ id: "item-a", kind: "ask", text: "Which db?" })],
+        descendants: [],
+        workspace: workspaceState(),
+        landed: [],
+        paths: [],
+        laterThreads: [],
+        events: [],
+      },
+      items: [oldItem({ id: "item-a", kind: "ask", text: "Which db?" })],
+      now: NOW,
+    });
+    expect(prompt).toContain("Pull requests are never yours");
+  });
+});
