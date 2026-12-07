@@ -35,5 +35,19 @@ export type FileFindResult = StandardSchemaV1InferOutput<
 >;
 export type FiledFind = FileFindResult["filed"];
 
+export type PrsListResult = StandardSchemaV1InferOutput<
+  (typeof inboxRpcContract)["prs_list"]["output"]
+>;
+export type PrEntry = PrsListResult["pullRequests"][number];
+export type PrProblem = PrsListResult["problems"][number];
+export type PrCheck = PrEntry["pullRequest"]["checks"]["failing"][number];
+export type PrActionAvailability = PrEntry["actions"][number];
+export type PrAction = PrActionAvailability["action"];
+export type PrPhase = PrEntry["phase"];
+
+export type PrActionOutput = StandardSchemaV1InferOutput<
+  (typeof inboxRpcContract)["pr_action"]["output"]
+>;
+
 export type ItemKind = InboxItem["kind"];
 export type VerificationState = InboxItem["verification"];

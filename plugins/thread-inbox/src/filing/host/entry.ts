@@ -6,6 +6,7 @@ import {
   type CreateStoreTaskInput,
   filingHostContract,
   type FilingRepoInspection,
+  type InspectInput,
   type InspectOutput,
   type StoreInspection,
 } from "../host-contract.js";
@@ -339,41 +340,47 @@ export async function createGithubIssue(
   return { url };
 }
 
+export function filingHostHandlers(deps: FilingHostDeps) {
+  return {
+    async inspect(input: InspectInput): Promise<InspectOutput> {
+      const [repo, substrate] = await Promise.all([
+        inspectRepo(deps, input.path),
+        inspectSubstrate(deps.fs, input.substrateDir ?? input.path),
+      ]);
+      return {
+        repo,
+        substrate:
+          substrate === null
+            ? null
+            : {
+                root: substrate.root,
+                plans: substrate.plans.map((plan) => ({
+                  slug: plan.slug,
+                  nodes: [...plan.nodes],
+                })),
+              },
+        store: await inspectStore(
+          deps,
+          input.path,
+          input.substrateDir,
+          substrate,
+        ),
+      };
+    },
+    createPlanTask: (input: CreatePlanTaskInput) =>
+      createPlanTask(deps, input),
+    createStoreTask: (input: CreateStoreTaskInput) =>
+      createStoreTask(deps, input),
+    createIssue: (input: CreateIssueInput) =>
+      input.forge === "github"
+        ? createGithubIssue(deps, input)
+        : createForgejoIssue(deps, input),
+  };
+}
+
 export function filingHostEntry(deps: FilingHostDeps) {
   return experimental_defineHostEntry({
     contract: filingHostContract,
-    handlers: {
-      async inspect(input): Promise<InspectOutput> {
-        const [repo, substrate] = await Promise.all([
-          inspectRepo(deps, input.path),
-          inspectSubstrate(deps.fs, input.substrateDir ?? input.path),
-        ]);
-        return {
-          repo,
-          substrate:
-            substrate === null
-              ? null
-              : {
-                  root: substrate.root,
-                  plans: substrate.plans.map((plan) => ({
-                    slug: plan.slug,
-                    nodes: [...plan.nodes],
-                  })),
-                },
-          store: await inspectStore(
-            deps,
-            input.path,
-            input.substrateDir,
-            substrate,
-          ),
-        };
-      },
-      createPlanTask: (input) => createPlanTask(deps, input),
-      createStoreTask: (input) => createStoreTask(deps, input),
-      createIssue: (input) =>
-        input.forge === "github"
-          ? createGithubIssue(deps, input)
-          : createForgejoIssue(deps, input),
-    },
+    handlers: filingHostHandlers(deps),
   });
 }

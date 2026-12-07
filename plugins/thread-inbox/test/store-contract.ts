@@ -88,6 +88,36 @@ export function storeContract(
         await ask();
         expect(await store.getItem("no-such-item")).toBeUndefined();
       });
+
+      it("then a pull request reference survives the round trip, created and patched", async () => {
+        const pullRequest = {
+          forge: "forgejo" as const,
+          host: "mira.example.test",
+          repo: "faekiva/monorepo",
+          number: 12,
+          url: "https://mira.example.test/faekiva/monorepo/pulls/12",
+          title: "Add the PRs tab",
+          branch: "bb/entei",
+          baseBranch: "main",
+        };
+        const created = await store.createItem({
+          threadId: "thr-1",
+          kind: "pr",
+          text: "PR #12 on Forgejo: Add the PRs tab",
+          detail: "Blocked: 1 check is failing (lint).",
+          pullRequest,
+        });
+
+        expect((await store.getItem(created.id))?.pullRequest).toEqual(
+          pullRequest,
+        );
+
+        const patched = await store.updateItem(created.id, {
+          pullRequest: { ...pullRequest, number: 13 },
+        });
+        expect(patched.pullRequest?.number).toBe(13);
+        expect((await store.getItem(created.id))?.pullRequest?.number).toBe(13);
+      });
     });
 
     describe("given items on several threads and of several kinds", () => {
@@ -363,9 +393,9 @@ export function storeContract(
         });
 
         expect(await store.listEvents({ threadId: "thr-2" })).toHaveLength(2);
-        expect(
-          await store.listEvents({ kinds: ["answer-sent"] }),
-        ).toHaveLength(1);
+        expect(await store.listEvents({ kinds: ["answer-sent"] })).toHaveLength(
+          1,
+        );
         expect(await store.listEvents({ kinds: [] })).toEqual([]);
         expect((await store.listEvents({ limit: 1 }))[0]?.kind).toBe(
           "pr-merged",
