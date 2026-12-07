@@ -9,11 +9,13 @@ import {
 import { PANEL_PATH } from "../ui/route.js";
 import { ThreadGroups } from "../ui/thread-groups.js";
 import { useAnswerActions } from "../ui/use-answers.js";
+import { useFilingActions } from "../ui/use-filing.js";
 import { useInboxSnapshot } from "../ui/use-inbox.js";
 
 export function ThreadView({ threadId }: { threadId: string }) {
   const snapshot = useInboxSnapshot();
   const answers = useAnswerActions(snapshot.pending, snapshot.refetch);
+  const filing = useFilingActions(snapshot.destinations, snapshot.refetch);
   const navigate = useBbNavigate();
 
   const openThread = useCallback(
@@ -87,6 +89,7 @@ export function ThreadView({ threadId }: { threadId: string }) {
             <ThreadGroups
               nodes={[node]}
               answers={answers}
+              filing={filing}
               onOpenThread={openThread}
               onOpenThreadInbox={openThreadInbox}
             />
