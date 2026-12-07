@@ -232,3 +232,28 @@ describe("given a child thread that cannot be started", () => {
     );
   });
 });
+
+describe("given a pull request retargeted to another base after the item was made", () => {
+  it("then the action brief names the new title and base, not the old ones", async () => {
+    const test = setup();
+    const item = await prItem(test.store);
+    await reconcilePullRequests({ store: test.store }, [
+      {
+        threadId: "thr-1",
+        pr: blockedObservation({
+          title: "Retargeted PR",
+          baseBranch: "release",
+        }),
+      },
+    ]);
+
+    await test.press({ itemId: item.id, action: "resolve-conflicts" });
+
+    const text = test.forks[0]?.text ?? "";
+    expect(text).toContain(
+      'pull request #12 on Forgejo (mira.example.test/faekiva/monorepo): "Retargeted PR"',
+    );
+    expect(text).toContain("Branch: bb/thread-triage-entei into release");
+    expect(text).not.toContain("into main");
+  });
+});

@@ -20,7 +20,7 @@ import { createThreadModelClient } from "./src/model/client.js";
 import { createPushNotifier } from "./src/notifications/push.js";
 import { createPrActions } from "./src/prs/actions.js";
 import { createSdkPrChildStarter } from "./src/prs/delivery.js";
-import { discoverPullRequests } from "./src/prs/discover.js";
+import { discoverLinkedPullRequests, discoverPullRequests } from "./src/prs/discover.js";
 import { createPrHostClient } from "./src/prs/host-client.js";
 import { reconcilePullRequests } from "./src/prs/reconcile.js";
 import { createPrRefresher } from "./src/prs/refresh.js";
@@ -104,10 +104,29 @@ export default async function plugin(bb: BbPluginApi) {
   const prHost = createPrHostClient(bb);
   const pullRequests = createPrRefresher({
     threads: () => listInboxThreads({ bb, store, pluginId: bb.pluginId }),
+    linked: async () => {
+      const items = await store.listItems({ kinds: ["pr"], status: "open" });
+      return items.flatMap((item) =>
+        item.pullRequest === undefined
+          ? []
+          : [
+              {
+                itemId: item.id,
+                threadId: item.threadId,
+                ref: item.pullRequest,
+              },
+            ],
+      );
+    },
     discover: (threads) =>
       discoverPullRequests(
         { workspaces, host: prHost, log: bb.log },
         threads,
+      ),
+    discoverLinked: (linked) =>
+      discoverLinkedPullRequests(
+        { workspaces, host: prHost, log: bb.log },
+        linked,
       ),
     reconcile: (found) => reconcilePullRequests({ store }, found),
     log: bb.log,

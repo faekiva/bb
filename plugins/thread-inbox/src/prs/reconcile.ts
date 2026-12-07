@@ -46,6 +46,40 @@ function samePullRequest(left: PullRequestRef, pr: PrObservation): boolean {
   );
 }
 
+function sameRef(left: PullRequestRef, right: PullRequestRef): boolean {
+  return (
+    left.forge === right.forge &&
+    left.host.toLowerCase() === right.host.toLowerCase() &&
+    left.repo.toLowerCase() === right.repo.toLowerCase() &&
+    left.number === right.number &&
+    left.url === right.url &&
+    left.title === right.title &&
+    left.branch === right.branch &&
+    left.baseBranch === right.baseBranch
+  );
+}
+
+const PR_NUMBER_PATTERNS = [
+  /#(\d+)(?!\d)/gu,
+  /\/(?:pulls?|merge_requests)\/(\d+)(?!\d)/gu,
+] as const;
+
+function pullRequestNumbers(item: Item): ReadonlySet<number> {
+  const text = `${item.text}\n${item.detail ?? ""}`;
+  const found = new Set<number>();
+  for (const pattern of PR_NUMBER_PATTERNS) {
+    for (const match of text.matchAll(pattern)) {
+      const number = match[1];
+      if (number !== undefined) found.add(Number(number));
+    }
+  }
+  return found;
+}
+
+function namesAnyPullRequest(item: Item): boolean {
+  return pullRequestNumbers(item).size > 0;
+}
+
 function mentionsPullRequest(item: Item, pr: PrObservation): boolean {
   if (item.text.includes(pr.url)) return true;
   const number = new RegExp(`#${String(pr.number)}(?!\\d)`, "u");
@@ -69,8 +103,26 @@ function findExisting(
     (item) => item.pullRequest === undefined && mentionsPullRequest(item, pr),
   );
   if (mentioned !== undefined) return mentioned;
-  const adoptable = items.filter((item) => item.pullRequest === undefined);
-  return adoptable.length === 1 ? adoptable[0] : undefined;
+  const generic = items.filter(
+    (item) => item.pullRequest === undefined && !namesAnyPullRequest(item),
+  );
+  return generic.length === 1 ? generic[0] : undefined;
+}
+
+function itemsNamingPullRequest(
+  items: readonly Item[],
+  pr: PrObservation,
+): readonly Item[] {
+  const named = items.filter((item) =>
+    item.pullRequest === undefined
+      ? mentionsPullRequest(item, pr)
+      : samePullRequest(item.pullRequest, pr),
+  );
+  if (named.length > 0) return named;
+  const generic = items.filter(
+    (item) => item.pullRequest === undefined && !namesAnyPullRequest(item),
+  );
+  return generic.length === 1 ? generic : [];
 }
 
 export async function reconcilePullRequests(
@@ -109,14 +161,7 @@ export async function reconcilePullRequests(
   for (const { threadId, pr } of found) {
     const items = await openItems(threadId);
     if (pr.state !== "open") {
-      const named = items.filter((item) =>
-        item.pullRequest === undefined
-          ? mentionsPullRequest(item, pr)
-          : samePullRequest(item.pullRequest, pr),
-      );
-      const adoptable = items.filter((item) => item.pullRequest === undefined);
-      const subjects =
-        named.length > 0 ? named : adoptable.length === 1 ? adoptable : [];
+      const subjects = itemsNamingPullRequest(items, pr);
       for (const subject of subjects) {
         const merged = pr.state === "merged";
         const evidence = merged
@@ -142,6 +187,7 @@ export async function reconcilePullRequests(
 
     const classification = classifyPullRequest(pr);
     const text = itemText(pr);
+    const ref = refOf(pr);
     const existing = findExisting(items, pr);
     let itemId: string;
     if (existing === undefined) {
@@ -150,7 +196,7 @@ export async function reconcilePullRequests(
         kind: "pr",
         text,
         detail: classification.detail,
-        pullRequest: refOf(pr),
+        pullRequest: ref,
       });
       items.push(createdItem);
       itemId = createdItem.id;
@@ -161,8 +207,11 @@ export async function reconcilePullRequests(
       if (existing.detail !== classification.detail) {
         patch.detail = classification.detail;
       }
-      if (existing.pullRequest === undefined) {
-        patch.pullRequest = refOf(pr);
+      if (
+        existing.pullRequest === undefined ||
+        !sameRef(existing.pullRequest, ref)
+      ) {
+        patch.pullRequest = ref;
       }
       await deps.store.updateItem(existing.id, patch);
       itemId = existing.id;

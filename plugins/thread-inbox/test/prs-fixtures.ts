@@ -9,7 +9,7 @@ export function check(name: string, overrides: Partial<PrCheck> = {}): PrCheck {
 export function observation(
   overrides: Partial<PrObservation> = {},
 ): PrObservation {
-  return {
+  const base: PrObservation = {
     forge: "forgejo",
     host: "mira.example.test",
     repo: "faekiva/monorepo",
@@ -21,10 +21,11 @@ export function observation(
     branch: "bb/thread-triage-entei",
     baseBranch: "main",
     mergeability: "mergeable",
+    mergeState: "unreported",
     checks: { total: 2, passing: 2, failing: [], pending: [] },
     review: "none",
-    ...overrides,
   };
+  return Object.assign(base, overrides);
 }
 
 export function blockedObservation(
