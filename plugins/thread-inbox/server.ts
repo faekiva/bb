@@ -1,4 +1,5 @@
 import { type BbPluginApi } from "@get-bb/plugin-sdk";
+import { INBOX_CHANNEL } from "./src/channels.js";
 import { errorMessage } from "./src/errors.js";
 import { type ExtractionDeps } from "./src/extraction/extract.js";
 import { createFocusRegistry } from "./src/focus.js";
@@ -9,6 +10,7 @@ import {
 import { createBackfill } from "./src/lifecycle/backfill.js";
 import { createIdleHandler } from "./src/lifecycle/idle.js";
 import { createThreadModelClient } from "./src/model/client.js";
+import { listInboxThreads } from "./src/read/inbox-threads.js";
 import { inboxRpcContract, toJson } from "./src/rpc.js";
 import { readExtractionModels, settingsDescriptors } from "./src/settings.js";
 import { hasRunBackfill, markBackfillRan } from "./src/store/kv.js";
@@ -36,6 +38,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.events.on("thread.idle", async ({ thread, lastAssistantText }) => {
     await idle({ thread, lastAssistantText });
+    bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
   });
 
   bb.events.on("thread.archived", async ({ thread }) => {
@@ -43,6 +46,7 @@ export default async function plugin(bb: BbPluginApi) {
       { store, log: bb.log },
       { id: thread.id, title: thread.title },
     );
+    bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
   });
 
   bb.events.on("thread.unarchived", async ({ thread }) => {
@@ -50,11 +54,16 @@ export default async function plugin(bb: BbPluginApi) {
       { store, log: bb.log },
       { id: thread.id, title: thread.title },
     );
+    bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
   });
 
   bb.rpc.register(inboxRpcContract, {
     items_list: async (query) =>
       toJson({ items: await store.listItems(query) }),
+    threads_list: async () =>
+      toJson({
+        threads: await listInboxThreads({ bb, store, pluginId: bb.pluginId }),
+      }),
     changelog_list: async (query) =>
       toJson({ events: await store.listEvents(query) }),
     focus_report: (report) => {
