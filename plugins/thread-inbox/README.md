@@ -75,6 +75,7 @@ next.
 | `src/sweep/host-contract.ts` | The host rpc contract: one checkout's branch, uncommitted paths and diff, unpushed commits; main's commits since a date and whether named paths exist. |
 | `src/sweep/host/entry.ts` | The machine-local handlers: `git status`, `git diff HEAD`, `git log HEAD --not --remotes`, `git log origin/main --since`, and the path probes. Every effect injected. |
 | `src/sweep/prompts.ts` | Both sweep briefs and their lenient parsers: the stale judge (evidence only, offers protected, a source or nothing) and the held-reason writer (what would be lost, whether it exists elsewhere, never a count). |
+| `src/sweep/citation.ts` | Whether a closure's citation actually resolves: a commit must be one of the supplied shas, a thread or event id one of the gathered later threads or changelog events, a path one of the inspected probes. Pure; the sweep refuses anything else. |
 | `src/sweep/stale.ts` | Closing what the world already resolved: the one-day gate, the candidate filter (no Status, no premise check in flight), the judge call, and the offer guard. |
 | `src/sweep/held.ts` | The batched held-reason writer, six threads per model call. |
 | `src/sweep/shelf.ts` | Shelved-ness from the changelog, the Tuesday rule, the ask with Keep shelved / Unshelve / Archive, and the resurfacing bookkeeping so a Tuesday asks once. |
@@ -123,12 +124,12 @@ next.
 | `test/prs-server.test.ts` | The whole path through the fake host: every open thread's non-default branch checked in one call per machine, main skipped, no credential in the rpc input, blocked/ready/waiting entries, items with their forge metadata, no duplicate items or events on refresh, merged closure, a reported problem, and the Land press forking the right child. |
 | `test/prs-ui.test.tsx` | The PRs tab: the three sections with their reasons, the three buttons, a disabled action, Land forking only after the press, thread navigation, the empty board, and the Could-not-check list. |
 | `test/sweep-assess.test.ts` | The archive-safety decision on its own: a Status line is not action, the five entry-15 fixtures, uncommitted and unpushed work, pending interaction, failed turn, queued work, never-extracted, unreadable checkout, and the plain fallback sentences. |
-| `test/sweep-stale.test.ts` | Closing stale items: evidence plus source in the closure and the changelog, the one-day gate, an offer that survives thirty days of unrelated activity, an offer closed only when someone did the work, Status and in-flight checks left alone, verdicts without a source dropped, and pull request items that are never judged or closed. |
+| `test/sweep-stale.test.ts` | Closing stale items: evidence plus source in the closure and the changelog, the one-day gate, an offer that survives thirty days of unrelated activity, an offer closed only when someone did the work, Status and in-flight checks left alone, verdicts without a source dropped, pull request items that are never judged or closed, and citations that must resolve — a fabricated commit, an unknown thread/event/path and a malformed source each close nothing and log why, with a valid control per kind (commit by id and by prefix, thread, event, an existing path and a gone one). |
 | `test/sweep-held.test.ts` | The held-reason brief and parse: the descendants' items and worktrees, the uncommitted diff and unpushed subjects, no counting language, the fallback when the model answers nothing, and clamping. |
 | `test/sweep-host.test.ts` | The sweep host entry through injected commands: branch/status/diff/unpushed parsing, a non-repository, an unreadable checkout, main's commits with their paths, the path probes, and a checkout with no main. |
 | `test/sweep-shelf.test.ts` | The shelf: newest event wins, Tuesday only, once per Tuesday, an unpressed question that stays, a shelved thread that went away, and the store's shelve/unshelve events. |
 | `test/sweep-press.test.ts` | Every press with fakes: one nudge message and nothing without an open item, idempotent shelve and unshelve, Keep shelved only for a shelved thread, Archive deepest-first over the subtree, Unarchive, and the refusals. |
-| `test/sweep-server.test.ts` | The daily check through the schedule harness: the entry-15 table archived and held with each condition, no autonomous message/fork/task/issue, the stale closure with its changelog evidence, a thread resumed mid-run never archived, a parent held by its child, manual Archive over the subtree, and Tuesday's resurfacing with its three presses. Also the three review regressions: a stale verdict cannot close a pull request item (so the thread stays held as `open-pull-request`) however it cites its source, a shelved thread's claim gets no verifier, no settlement and no push while parked and resumes on Unshelve, and a second sweep the same Tuesday does not re-ask after Keep shelved. |
+| `test/sweep-server.test.ts` | The daily check through the schedule harness: the entry-15 table archived and held with each condition, no autonomous message/fork/task/issue, the stale closure with its changelog evidence, a thread resumed mid-run never archived, a parent held by its child, manual Archive over the subtree, and Tuesday's resurfacing with its three presses. Also the review regressions: a stale verdict cannot close a pull request item (so the thread stays held as `open-pull-request`) however it cites its source, a shelved thread's claim gets no verifier, no settlement and no push while parked and resumes on Unshelve, a second sweep the same Tuesday does not re-ask after Keep shelved, and a fabricated `commit deadbeef` closes nothing while valid citations of each kind still close it. |
 | `test/sweep-ui.test.tsx` | The pane's sweep surfaces: held threads with what would be lost and Archive, Nudge on an offer, Unshelve on a shelved thread with no press before the press, Tuesday's three buttons, and Unarchive on an archived thread's changelog entry. |
 | `test/sweep-harness.ts` | The fake bb host the sweep tests drive: threads with live-only overrides, interactions, workspaces through the host rpc, a model that answers each brief by its marker, and the schedule/event drivers. |
 
@@ -382,17 +383,21 @@ plugin that acts without a press, and it acts on two things only: it closes
 what the world already resolved, and it archives a thread that provably
 finished. Everything else is put in front of the user as a button.
 
-- **Stale items close with their evidence.** An item open more than a day is
-  judged against what the machine and bb actually know: main's commits since it
-  opened (with the paths they touched), a later thread that took the work, other
-  threads' changelog events, and whether the paths the item names exist. A
-  closure must cite its source (`commit abc1234`, `thread thr_x`, `event 42`,
-  `checkout docs/runbook.md`) and that citation is the item's closure evidence
-  and the changelog reason. Age is never evidence, and walking away is not a
-  no: an Offer closes only when the offered work was actually done. A pull
-  request item is never a candidate: its own state (`src/prs/reconcile.ts`)
-  decides when it closes, so the LLM judge cannot drop the archive guard
-  requirement 15 rests on.
+- **Stale items close with their evidence, and only evidence it was given.** An
+  item open more than a day is judged against what the machine and bb actually
+  know: main's commits since it opened (with the paths they touched), a later
+  thread that took the work, other threads' changelog events, and whether the
+  paths the item names exist. A closure must cite its source (`commit abc1234`,
+  `thread thr_x`, `event 42`, `checkout docs/runbook.md`) and that citation is
+  the item's closure evidence and the changelog reason. The citation is then
+  checked against the material gathered for that thread — a cited commit must be
+  one of the commits supplied, a thread or event id one of the later threads or
+  changelog events, a path one of the inspected ones — and a citation that does
+  not resolve closes nothing and is logged. Age is never evidence, and walking
+  away is not a no: an Offer closes only when the offered work was actually
+  done. A pull request item is never a candidate: its own state
+  (`src/prs/reconcile.ts`) decides when it closes, so the LLM judge cannot drop
+  the archive guard requirement 15 rests on.
 - **Only a finished thread is archived.** Idle, no failed last turn, nothing
   queued, no pending interaction, no open Ask / Offer / Your-task / Find / PR
   (a Status line is not something waiting), items read at least once, a
