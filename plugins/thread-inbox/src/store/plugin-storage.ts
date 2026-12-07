@@ -68,6 +68,7 @@ export const MIGRATIONS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS changelog_thread ON changelog (thread_id, seq)`,
   `ALTER TABLE items ADD COLUMN verification_evidence TEXT`,
   `ALTER TABLE items ADD COLUMN pull_request TEXT`,
+  `ALTER TABLE items ADD COLUMN notify_pending INTEGER`,
 ];
 
 interface ItemRow {
@@ -82,6 +83,7 @@ interface ItemRow {
   pull_request: string | null;
   verification: string;
   verification_evidence: string | null;
+  notify_pending: number | null;
   status: string;
   created_at: string;
   updated_at: string;
@@ -112,6 +114,7 @@ const ITEM_COLUMN_NAMES = [
   "pull_request",
   "verification",
   "verification_evidence",
+  "notify_pending",
   "status",
   "created_at",
   "updated_at",
@@ -144,6 +147,8 @@ function rowToItem(row: ItemRow): Item {
       row.pull_request === null ? undefined : JSON.parse(row.pull_request),
     verification: row.verification,
     verificationEvidence: row.verification_evidence ?? undefined,
+    notifyPending:
+      row.notify_pending === null ? undefined : row.notify_pending !== 0,
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -166,6 +171,7 @@ function itemParams(item: Item): unknown[] {
     item.pullRequest === undefined ? null : JSON.stringify(item.pullRequest),
     item.verification,
     item.verificationEvidence ?? null,
+    item.notifyPending ? 1 : 0,
     item.status,
     item.createdAt,
     item.updatedAt,
