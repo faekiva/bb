@@ -94,9 +94,7 @@ export function classifyPullRequest(pr: PrObservation): PrClassification {
 
   switch (pr.mergeState) {
     case "blocked":
-      blocked.push(
-        "the forge is still blocking the merge (a required review or check has not passed)",
-      );
+      blocked.push("the forge reports the merge as blocked");
       break;
     case "behind":
       waiting.push(
@@ -110,17 +108,15 @@ export function classifyPullRequest(pr: PrObservation): PrClassification {
       break;
     case "unstable":
       if (pr.checks.pending.length === 0) {
-        waiting.push("the forge says a check has not settled");
+        waiting.push("the forge reports the merge as unstable");
       }
-      break;
-    case "has-hooks":
-      waiting.push("the forge is still running its pre-receive hooks");
       break;
     case "unknown":
       waiting.push("the forge has not reported a usable merge state");
       break;
     case "clean":
     case "draft":
+    case "has-hooks":
     case "unreported":
       break;
   }
