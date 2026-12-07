@@ -2,6 +2,10 @@ import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { focusReportSchema } from "./focus.js";
 import {
+  inboxThreadQuerySchema,
+  inboxThreadSchema,
+} from "./read/inbox-threads.js";
+import {
   changelogEventSchema,
   changelogQuerySchema,
   itemQuerySchema,
@@ -15,6 +19,10 @@ export const inboxRpcContract = defineRpcContract({
   items_list: {
     input: itemQuerySchema,
     output: z.object({ items: z.array(itemSchema) }),
+  },
+  threads_list: {
+    input: inboxThreadQuerySchema,
+    output: z.object({ threads: z.array(inboxThreadSchema) }),
   },
   changelog_list: {
     input: changelogQuerySchema,
