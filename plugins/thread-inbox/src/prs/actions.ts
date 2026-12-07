@@ -41,7 +41,10 @@ function requireOpenPullRequest(item: Item | undefined): Item {
     );
   }
   if (item.status === "closed") {
-    throw new PrError("item-closed", "this pull request item is already closed");
+    throw new PrError(
+      "item-closed",
+      "this pull request item is already closed",
+    );
   }
   return item;
 }
@@ -55,14 +58,15 @@ export function createPrActions(deps: PrActionDeps): PrActions {
   ): Promise<PrActionOutput> => {
     const pullRequest = item.pullRequest;
     if (pullRequest === undefined) {
-      throw new PrError("not-a-pull-request", "that item names no pull request");
+      throw new PrError(
+        "not-a-pull-request",
+        "that item names no pull request",
+      );
     }
     const workspace = await deps.workspaces
       .workspaceFor(item.threadId)
       .catch(() => null);
-    const title = await deps.threads
-      .title(item.threadId)
-      .catch(() => null);
+    const title = await deps.threads.title(item.threadId).catch(() => null);
     const text = prBrief({
       pr: pullRequest,
       action,
@@ -104,7 +108,9 @@ export function createPrActions(deps: PrActionDeps): PrActions {
 
   return {
     async press(input) {
-      const item = requireOpenPullRequest(await deps.store.getItem(input.itemId));
+      const item = requireOpenPullRequest(
+        await deps.store.getItem(input.itemId),
+      );
       const key = `${item.id}\u0000${input.action}`;
       const pending = inFlight.get(key);
       if (pending !== undefined) return pending;
