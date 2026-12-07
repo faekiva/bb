@@ -10,11 +10,18 @@ import {
   type ObservePullRequestsInput,
   type ObservePullRequestsOutput,
   prHostContract,
+  type PrTarget,
 } from "../host-contract.js";
 import type { PrObservation } from "../types.js";
 import { safeBranchName } from "./forge.js";
-import { observeForgejoPullRequests } from "./forgejo.js";
-import { observeGithubPullRequests } from "./github.js";
+import {
+  observeForgejoPullRequestByNumber,
+  observeForgejoPullRequests,
+} from "./forgejo.js";
+import {
+  observeGithubPullRequestByNumber,
+  observeGithubPullRequests,
+} from "./github.js";
 
 export type PrHostDeps = FilingHostDeps;
 
@@ -24,18 +31,35 @@ type ForgeRepo = FilingRepoInspection & {
   repo: string;
 };
 
+interface GroupEntry {
+  readonly target: PrTarget;
+  readonly index: number;
+}
+
 interface Group {
   readonly repo: ForgeRepo;
   readonly cwd: string;
-  readonly branches: string[];
-  readonly indexes: number[];
+  readonly entries: readonly GroupEntry[];
 }
 
-function problemResult(
-  target: { path: string; branch: string },
-  problem: string,
-): ObservedPullRequest {
-  return { path: target.path, branch: target.branch, pr: null, problem };
+interface GroupMeta {
+  readonly repo: ForgeRepo;
+  readonly cwd: string;
+}
+
+interface Positioned {
+  readonly target: PrTarget;
+  readonly position: number;
+}
+
+function problemResult(target: PrTarget, problem: string): ObservedPullRequest {
+  return {
+    path: target.path,
+    branch: target.branch,
+    number: target.number ?? null,
+    pr: null,
+    problem,
+  };
 }
 
 function groupKey(repo: ForgeRepo): string {
@@ -53,23 +77,56 @@ function repoProblem(repo: FilingRepoInspection): string | null {
 async function observeGroup(
   deps: PrHostDeps,
   group: Group,
-): Promise<Map<string, PrObservation>> {
-  if (group.repo.forge === "github") {
-    return observeGithubPullRequests(
-      { run: deps.run },
-      group.repo,
-      group.cwd,
-      group.branches,
-    );
+): Promise<(PrObservation | null)[]> {
+  const results: (PrObservation | null)[] = group.entries.map(() => null);
+  const byBranch: Positioned[] = [];
+  const byNumber: Positioned[] = [];
+  group.entries.forEach((entry, position) => {
+    const positioned = { target: entry.target, position };
+    if (entry.target.number === undefined) byBranch.push(positioned);
+    else byNumber.push(positioned);
+  });
+
+  const forgejoDeps = {
+    fetch: deps.fetch,
+    token: (host: string) => forgejoToken(deps, host),
+  };
+
+  if (byBranch.length > 0) {
+    const branches = [...new Set(byBranch.map((entry) => entry.target.branch))];
+    const found =
+      group.repo.forge === "github"
+        ? await observeGithubPullRequests(
+            { run: deps.run },
+            group.repo,
+            group.cwd,
+            branches,
+          )
+        : await observeForgejoPullRequests(forgejoDeps, group.repo, branches);
+    for (const entry of byBranch) {
+      results[entry.position] = found.get(entry.target.branch) ?? null;
+    }
   }
-  return observeForgejoPullRequests(
-    {
-      fetch: deps.fetch,
-      token: (host) => forgejoToken(deps, host),
-    },
-    group.repo,
-    group.branches,
-  );
+
+  for (const entry of byNumber) {
+    const number = entry.target.number;
+    if (number === undefined) continue;
+    results[entry.position] =
+      group.repo.forge === "github"
+        ? await observeGithubPullRequestByNumber(
+            { run: deps.run },
+            group.repo,
+            group.cwd,
+            number,
+          )
+        : await observeForgejoPullRequestByNumber(
+            forgejoDeps,
+            group.repo,
+            number,
+          );
+  }
+
+  return results;
 }
 
 export function prHostHandlers(deps: PrHostDeps) {
@@ -80,7 +137,8 @@ export function prHostHandlers(deps: PrHostDeps) {
       const results: (ObservedPullRequest | undefined)[] = input.targets.map(
         () => undefined,
       );
-      const groups = new Map<string, Group>();
+      const metas = new Map<string, GroupMeta>();
+      const grouped = new Map<string, GroupEntry[]>();
       for (const [index, target] of input.targets.entries()) {
         const branch = safeBranchName(target.branch);
         if (branch === null) {
@@ -118,41 +176,36 @@ export function prHostHandlers(deps: PrHostDeps) {
           repo: repo.repo,
         };
         const key = groupKey(forgeRepo);
-        const existing = groups.get(key);
+        const entry: GroupEntry = { target: { ...target, branch }, index };
+        const existing = grouped.get(key);
         if (existing === undefined) {
-          groups.set(key, {
-            repo: forgeRepo,
-            cwd: repo.root,
-            branches: [branch],
-            indexes: [index],
-          });
+          metas.set(key, { repo: forgeRepo, cwd: repo.root });
+          grouped.set(key, [entry]);
           continue;
         }
-        existing.branches.push(branch);
-        existing.indexes.push(index);
+        existing.push(entry);
       }
 
-      for (const group of groups.values()) {
+      for (const [key, entries] of grouped) {
+        const meta = metas.get(key);
+        if (meta === undefined) continue;
+        const withEntries: Group = { ...meta, entries };
         try {
-          const found = await observeGroup(deps, group);
-          for (const [position, index] of group.indexes.entries()) {
-            const target = input.targets[index];
-            const branch = group.branches[position];
-            if (target === undefined || branch === undefined) continue;
-            results[index] = {
-              path: target.path,
-              branch,
-              pr: found.get(branch) ?? null,
+          const observations = await observeGroup(deps, withEntries);
+          for (const [position, entry] of entries.entries()) {
+            results[entry.index] = {
+              path: entry.target.path,
+              branch: entry.target.branch,
+              number: entry.target.number ?? null,
+              pr: observations[position] ?? null,
               problem: null,
             };
           }
         } catch (error: unknown) {
           const message =
             error instanceof Error ? error.message : String(error);
-          for (const index of group.indexes) {
-            const target = input.targets[index];
-            if (target === undefined) continue;
-            results[index] = problemResult(target, message);
+          for (const entry of entries) {
+            results[entry.index] = problemResult(entry.target, message);
           }
         }
       }

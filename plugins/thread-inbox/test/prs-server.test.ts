@@ -84,6 +84,8 @@ function environment(thread: Threads, branch: string) {
 interface Setup {
   observations: Record<string, PrObservation | null>;
   problems: Record<string, string>;
+  byNumber: Record<number, PrObservation | null>;
+  numberProblems: Record<number, string>;
 }
 
 interface Fixture {
@@ -114,6 +116,8 @@ async function load(): Promise<Fixture> {
       }),
     },
     problems: {},
+    byNumber: {},
+    numberProblems: {},
   };
   const branchOverrides: Record<string, string> = {};
   const branchFor = (thread: Threads): string =>
@@ -156,15 +160,26 @@ async function load(): Promise<Fixture> {
     experimental_callHostRpc: async ({ method, input }) => {
       if (method !== "observePullRequests") return {};
       const { targets } = input as {
-        targets: readonly { path: string; branch: string }[];
+        targets: readonly { path: string; branch: string; number?: number }[];
       };
       return {
-        results: targets.map((target) => ({
-          path: target.path,
-          branch: target.branch,
-          pr: setup.observations[target.branch] ?? null,
-          problem: setup.problems[target.branch] ?? null,
-        })),
+        results: targets.map((target) =>
+          target.number === undefined
+            ? {
+                path: target.path,
+                branch: target.branch,
+                number: null,
+                pr: setup.observations[target.branch] ?? null,
+                problem: setup.problems[target.branch] ?? null,
+              }
+            : {
+                path: target.path,
+                branch: target.branch,
+                number: target.number,
+                pr: setup.byNumber[target.number] ?? null,
+                problem: setup.numberProblems[target.number] ?? null,
+              },
+        ),
       };
     },
   });
@@ -430,9 +445,7 @@ describe("given a pull request that merged after the checkout moved to main", ()
     const host = await load();
     await host.rpc("prs_list", { refresh: true });
     host.setBranches({ "thr-forgejo": "main" });
-    host.setup.observations["bb/thread-triage-entei"] = observation({
-      state: "merged",
-    });
+    host.setup.byNumber[12] = observation({ state: "merged" });
 
     const listed = await host.rpc<Listed>("prs_list", { refresh: true });
 
@@ -459,9 +472,7 @@ describe("given a pull request that merged after the checkout moved to main", ()
     const host = await load();
     await host.rpc("prs_list", { refresh: true });
     host.setBranches({ "thr-forgejo": "another/branch" });
-    host.setup.observations["bb/thread-triage-entei"] = observation({
-      state: "closed",
-    });
+    host.setup.byNumber[12] = observation({ state: "closed" });
 
     await host.rpc("prs_list", { refresh: true });
 
@@ -496,7 +507,7 @@ describe("given a pull request that merged after the checkout moved to main", ()
     await host.rpc("prs_list", { refresh: true });
     host.setBranches({ "thr-forgejo": "main" });
     host.setup.observations["bb/thread-triage-entei"] = null;
-    host.setup.problems["bb/thread-triage-entei"] =
+    host.setup.numberProblems[12] =
       "Forgejo refused the pull request list (HTTP 503)";
 
     const listed = await host.rpc<Listed>("prs_list", { refresh: true });
@@ -510,6 +521,164 @@ describe("given a pull request that merged after the checkout moved to main", ()
         (item) => item.pullRequest?.number,
       ),
     ).toEqual([12, 21]);
+    expect(
+      eventsOf(await host.rpc("changelog_list", { kinds: ["pr-merged"] })),
+    ).toEqual([]);
+  });
+});
+
+describe("given a shelved thread whose pull request is already linked", () => {
+  it("then shelving stops its workspace and forge reads and keeps it off the tab", async () => {
+    const host = await load();
+    await host.rpc("prs_list", { refresh: true });
+    await host.store.appendEvent({
+      kind: "thread-shelved",
+      threadId: "thr-forgejo",
+      reason: "parked the migration",
+    });
+    host.setup.byNumber[12] = observation({ state: "merged" });
+    const hostCallsBefore = host.hostCalls().length;
+    const workspaceCallsBefore =
+      host.plugin.harness.sdk.callsTo("environments.get").length;
+
+    const listed = await host.rpc<Listed>("prs_list", { refresh: true });
+
+    expect(listed.pullRequests.map((entry) => entry.threadId)).toEqual([
+      "thr-github",
+    ]);
+    const newCalls = host
+      .hostCalls()
+      .slice(hostCallsBefore)
+      .filter((call) => call.method === "observePullRequests");
+    const targets = newCalls.flatMap(
+      (call) =>
+        (
+          call.input as {
+            targets: readonly { path: string; number?: number }[];
+          }
+        ).targets,
+    );
+    expect(targets.map((target) => target.path)).not.toContain(
+      "/repo/thr-forgejo",
+    );
+    expect(targets.map((target) => target.number)).not.toContain(12);
+    const workspaceCalls = host.plugin.harness.sdk
+      .callsTo("environments.get")
+      .slice(workspaceCallsBefore)
+      .flatMap((args) => (args[0] as { environmentId: string }).environmentId);
+    expect(workspaceCalls).not.toContain("env-forgejo");
+    expect(
+      itemsOf(await host.rpc("items_list", { kinds: ["pr"] })).map(
+        (item) => item.pullRequest?.number,
+      ),
+    ).toEqual([12, 21]);
+    expect(
+      eventsOf(await host.rpc("changelog_list", { kinds: ["pr-merged"] })),
+    ).toEqual([]);
+  });
+
+  it("then unshelving it reads the stored PR again and a merge closes it", async () => {
+    const host = await load();
+    await host.rpc("prs_list", { refresh: true });
+    await host.store.appendEvent({
+      kind: "thread-shelved",
+      threadId: "thr-forgejo",
+      reason: "parked the migration",
+    });
+    host.setup.byNumber[12] = observation({ state: "merged" });
+    await host.rpc("prs_list", { refresh: true });
+    await host.store.appendEvent({
+      kind: "thread-unshelved",
+      threadId: "thr-forgejo",
+      reason: "picking it back up",
+    });
+    host.setBranches({ "thr-forgejo": "main" });
+
+    const listed = await host.rpc<Listed>("prs_list", { refresh: true });
+
+    expect(
+      listed.pullRequests.map((entry) => [
+        entry.threadId,
+        entry.pullRequest.number,
+      ]),
+    ).toContainEqual(["thr-github", 21]);
+    expect(
+      itemsOf(await host.rpc("items_list", { kinds: ["pr"] })).map(
+        (item) => item.pullRequest?.number,
+      ),
+    ).toEqual([21]);
+    expect(
+      eventsOf(await host.rpc("changelog_list", { kinds: ["pr-merged"] })),
+    ).toMatchObject([
+      {
+        threadId: "thr-forgejo",
+        reason:
+          "PR #12 merged: Add the PRs tab (https://mira.example.test/faekiva/monorepo/pulls/12)",
+      },
+    ]);
+  });
+});
+
+describe("given a reused branch whose stored pull request merged under a newer one", () => {
+  it("then the stored #12 closes with pr-merged while the open #13 stays open", async () => {
+    const host = await load();
+    await host.rpc("prs_list", { refresh: true });
+    host.setup.observations["bb/thread-triage-entei"] = observation({
+      number: 13,
+      url: "https://mira.example.test/faekiva/monorepo/pulls/13",
+      title: "Newer PR on the same branch",
+    });
+    host.setup.byNumber[12] = observation({ state: "merged" });
+
+    const listed = await host.rpc<Listed>("prs_list", { refresh: true });
+
+    expect(
+      listed.pullRequests.map((entry) => [
+        entry.threadId,
+        entry.pullRequest.number,
+      ]),
+    ).toContainEqual(["thr-forgejo", 13]);
+    const forgejoItems = itemsOf(
+      await host.rpc("items_list", { kinds: ["pr"] }),
+    ).filter((item) => item.threadId === "thr-forgejo");
+    expect(forgejoItems.map((item) => item.pullRequest?.number)).toEqual([13]);
+    expect(
+      eventsOf(await host.rpc("changelog_list", { kinds: ["pr-merged"] })),
+    ).toMatchObject([
+      {
+        threadId: "thr-forgejo",
+        reason:
+          "PR #12 merged: Add the PRs tab (https://mira.example.test/faekiva/monorepo/pulls/12)",
+      },
+    ]);
+    const identityReads = host
+      .hostCalls()
+      .filter((call) => call.method === "observePullRequests")
+      .flatMap(
+        (call) =>
+          (
+            call.input as {
+              targets: readonly { number?: number }[];
+            }
+          ).targets,
+      )
+      .map((target) => target.number);
+    expect(identityReads).toContain(12);
+  });
+
+  it("then a stored number the forge no longer answers for is not read as merged", async () => {
+    const host = await load();
+    await host.rpc("prs_list", { refresh: true });
+    host.setup.observations["bb/thread-triage-entei"] = null;
+    host.setup.byNumber[12] = null;
+
+    await host.rpc("prs_list", { refresh: true });
+
+    expect(
+      itemsOf(await host.rpc("items_list", { kinds: ["pr"] })).map(
+        (item) => item.pullRequest?.number,
+      ),
+    ).toContain(12);
     expect(
       eventsOf(await host.rpc("changelog_list", { kinds: ["pr-merged"] })),
     ).toEqual([]);
