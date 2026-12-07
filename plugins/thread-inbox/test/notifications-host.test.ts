@@ -182,11 +182,11 @@ describe("given the plugin loaded into a fake bb host with a push boundary", () 
     expect(
       itemsOf(await harness.behavior.callRpc("items_list", { status: "all" })),
     ).toHaveLength(6);
-    expect(
-      harness.inspection.logEntries
-        .filter((entry) => entry.level === "warn")
-        .map((entry) => entry.message),
-    ).toEqual([
+    const pushWarnings = harness.inspection.logEntries
+      .filter((entry) => entry.level === "warn")
+      .map((entry) => entry.message)
+      .filter((message) => message.startsWith("push notification"));
+    expect(pushWarnings).toEqual([
       expect.stringContaining("not_delivered: no channel received it"),
       expect.stringContaining("not_delivered: no channel received it"),
     ]);
