@@ -9,11 +9,14 @@ import {
   type PluginDatabase,
 } from "../src/store/plugin-storage.js";
 import type { ChangelogEvent, Item } from "../src/store/types.js";
+import type { InboxThread } from "../src/read/inbox-threads.js";
 import { modelJson, SIX_KINDS_REPLY } from "./fixtures.js";
 
 const itemsOf = (result: unknown) => (result as { items: Item[] }).items;
 const eventsOf = (result: unknown) =>
   (result as { events: ChangelogEvent[] }).events;
+const threadsOf = (result: unknown) =>
+  (result as { threads: InboxThread[] }).threads;
 
 interface HostOptions {
   listed?: unknown[];
@@ -123,6 +126,114 @@ describe("given a plugin loaded into a fake bb host", () => {
     await expect(
       harness.behavior.callRpc("items_list", { status: "shelved" }),
     ).rejects.toThrow();
+  });
+
+  it("then the read surface names every open thread and the thread above it", async () => {
+    const { harness } = await load({
+      listed: [
+        {
+          id: "thr-1",
+          projectId: "proj-1",
+          title: "Ship it",
+          titleFallback: null,
+          parentThreadId: null,
+          originPluginId: null,
+        },
+        {
+          id: "thr-2",
+          projectId: "proj-1",
+          title: null,
+          titleFallback: "Untitled child",
+          parentThreadId: "thr-1",
+          originPluginId: null,
+        },
+        {
+          id: "thr-worker",
+          projectId: "proj-1",
+          title: "Extraction worker",
+          titleFallback: null,
+          parentThreadId: null,
+          originPluginId: "thread-inbox",
+        },
+      ],
+    });
+
+    expect(threadsOf(await harness.behavior.callRpc("threads_list", {}))).toEqual(
+      [
+        { id: "thr-1", title: "Ship it", parentThreadId: null, shelved: false },
+        {
+          id: "thr-2",
+          title: "Untitled child",
+          parentThreadId: "thr-1",
+          shelved: false,
+        },
+      ],
+    );
+  });
+
+  it("then a shelved thread is reported shelved until it is unshelved again", async () => {
+    const { bb, harness } = await load({
+      listed: [
+        {
+          id: "thr-1",
+          projectId: "proj-1",
+          title: "Ship it",
+          titleFallback: null,
+          parentThreadId: null,
+          originPluginId: null,
+        },
+      ],
+    });
+    const store = createPluginStorageStore({
+      db: bb.storage.database() as unknown as PluginDatabase,
+    });
+
+    await store.appendEvent({
+      kind: "thread-shelved",
+      threadId: "thr-1",
+      reason: "parking it until the release",
+    });
+
+    expect(
+      threadsOf(await harness.behavior.callRpc("threads_list", {}))[0]
+        ?.shelved,
+    ).toBe(true);
+
+    await store.appendEvent({
+      kind: "thread-unshelved",
+      threadId: "thr-1",
+      reason: "back on the board",
+    });
+
+    expect(
+      threadsOf(await harness.behavior.callRpc("threads_list", {}))[0]
+        ?.shelved,
+    ).toBe(false);
+  });
+
+  it("then every thread's open items come back in one read", async () => {
+    const { harness } = await load({
+      modelReplies: [SIX_KINDS_REPLY, SIX_KINDS_REPLY],
+    });
+
+    await harness.behavior.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({ id: "thr-1", status: "idle" }),
+      lastAssistantText: "reply from one",
+    });
+    await harness.behavior.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({ id: "thr-2", status: "idle" }),
+      lastAssistantText: "reply from two",
+    });
+
+    const items = itemsOf(await harness.behavior.callRpc("items_list", {}));
+    expect(items).toHaveLength(12);
+    expect(new Set(items.map((entry) => entry.threadId))).toEqual(
+      new Set(["thr-1", "thr-2"]),
+    );
+    expect(harness.realtimeSignals).toContainEqual({
+      channel: "thread-inbox",
+      payload: { changed: "items" },
+    });
   });
 
   it("then a thread going idle puts its reply's six kinds in the inbox", async () => {
