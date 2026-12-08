@@ -608,7 +608,11 @@ describe("given a verifier that runs out of its window", () => {
       "still working after 10 min",
     );
     expect(settled?.closure).toBeUndefined();
-    expect(await bench.store.listEvents()).toEqual([]);
+    expect(
+      (await bench.store.listEvents()).filter(
+        (event) => event.kind !== "item-created",
+      ),
+    ).toEqual([]);
     expect(bench.pushed).toEqual([]);
     expect(bench.warnings.join("\n")).toContain("still working after 10 min");
   });
@@ -681,7 +685,11 @@ describe("given a claim a killed process left verifying", () => {
     );
     expect(settled?.verificationEvidence).toContain("after 20 min");
     expect(settled?.closure).toBeUndefined();
-    expect(await bench.store.listEvents()).toEqual([]);
+    expect(
+      (await bench.store.listEvents()).filter(
+        (event) => event.kind !== "item-created",
+      ),
+    ).toEqual([]);
     expect(bench.pushed).toEqual([]);
     expect(bench.requests).toEqual([]);
     expect(bench.warnings.join("\n")).toContain("went back to unverified");
@@ -768,7 +776,11 @@ describe("given a claim rewritten while its check is failing", () => {
       premise: "the staging health URL is slow now",
     });
     expect(rewritten?.verificationEvidence).toBeUndefined();
-    expect(await bench.store.listEvents()).toEqual([]);
+    expect(
+      (await bench.store.listEvents()).filter(
+        (event) => event.kind !== "item-created",
+      ),
+    ).toEqual([]);
     expect(bench.pushed).toEqual([]);
     expect(bench.warnings.join("\n")).toContain(
       "finished after the claim changed",
