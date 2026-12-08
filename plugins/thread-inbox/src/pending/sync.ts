@@ -76,8 +76,14 @@ export function createPickerSync(deps: PickerSyncDeps): PickerSync {
     const storedByKey = new Map(
       stored.map((item) => [pickerKey(pickerOf(item)), item]),
     );
+    const storedByText = new Map(
+      stored
+        .filter((item) => item.status === "open")
+        .map((item) => [normalizeQuestion(item.text), item]),
+    );
     const at = (deps.now ?? (() => new Date()))().toISOString();
     const live = new Set<string>();
+    const adopted = new Set<string>();
 
     for (const picker of pending) {
       if (picker.status === "resolved" || picker.status === "interrupted") {
@@ -89,6 +95,21 @@ export function createPickerSync(deps: PickerSyncDeps): PickerSync {
         const fields = pickerItemFields(question);
         const existing = storedByKey.get(key);
         if (existing === undefined) {
+          const repeat = storedByText.get(normalizeQuestion(fields.text));
+          if (repeat !== undefined && !adopted.has(repeat.id)) {
+            await deps.store.updateItem(repeat.id, {
+              picker: question.picker,
+              text: fields.text,
+              detail: fields.detail,
+              answers: fields.answers,
+              blocking: true,
+              lastSeenAt: at,
+            });
+            adopted.add(repeat.id);
+            storedByKey.set(key, repeat);
+            outcome.updated += 1;
+            continue;
+          }
           const created = await deps.store.createItem({
             threadId,
             kind: "ask",
@@ -99,6 +120,8 @@ export function createPickerSync(deps: PickerSyncDeps): PickerSync {
             answers: fields.answers,
           });
           outcome.created += 1;
+          storedByKey.set(key, created);
+          storedByText.set(normalizeQuestion(fields.text), created);
           outcome.newBlockers.push({
             itemId: created.id,
             threadId,
@@ -126,6 +149,7 @@ export function createPickerSync(deps: PickerSyncDeps): PickerSync {
 
     for (const item of stored) {
       if (item.status !== "open") continue;
+      if (adopted.has(item.id)) continue;
       const picker = pickerOf(item);
       if (live.has(pickerKey(picker))) continue;
       const settled = await settledPicker(deps, threadId, picker);
@@ -220,6 +244,10 @@ async function threadsWithPickerItems(
     );
     return [];
   }
+}
+
+function normalizeQuestion(text: string): string {
+  return text.trim().replace(/\s+/gu, " ").toLowerCase();
 }
 
 function isPickerItem(item: Item): boolean {

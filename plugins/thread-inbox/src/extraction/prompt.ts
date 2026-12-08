@@ -12,12 +12,14 @@ export interface PromptInput {
   thread: PromptThread;
   reply: string;
   openItems: Item[];
+  recentlyClosed?: Item[];
 }
 
 export function buildExtractionPrompt({
   thread,
   reply,
   openItems,
+  recentlyClosed = [],
 }: PromptInput): string {
   return [
     SYSTEM,
@@ -28,6 +30,9 @@ export function buildExtractionPrompt({
     "",
     "## Items already open for this thread",
     renderOpenItems(openItems),
+    "",
+    "## Recently closed for this thread — do not restate",
+    renderRecentlyClosed(recentlyClosed),
     "",
     "## The thread's final reply",
     "<reply>",
@@ -53,6 +58,8 @@ reply of an agent working on something else.
   "waitingPicker" is a question card the thread put in front of the user; it
   keeps itself current and closes itself, so leave it alone — do not restate
   its question and do not return it.
+- The items this thread closed in the last day, each with its id, under
+  "Recently closed".
 - The thread's final reply — the last thing its agent said before going idle.
 
 ## What you return
@@ -89,7 +96,8 @@ One JSON object, no prose and no code fence:
 - "find" — a problem the reply noticed but did not take on: an unrelated bug,
   a broken URL, a file that should exist and does not.
 - "status" — one line saying where the thread stands. Every extraction returns
-  exactly one, replacing the previous one.
+  exactly one; it replaces the previous line in place, so the card keeps its
+  identity.
 - "pr" — a pull request the reply says it opened, or is waiting on.
 
 Shelved is a state of a thread, not a kind. The changelog is not a kind.
@@ -105,6 +113,17 @@ Shelved is a state of a thread, not a kind. The changelog is not a kind.
   gets.
 - Never close an item because it seems stale, because the thread has moved on,
   or because the work "probably" landed somewhere. Only the reply is evidence.
+
+## Not restating what is already settled
+
+- Do not return a new item for anything under "Recently closed". A card you
+  just closed, or one the user already answered, does not become a new card
+  because a later reply mentions the same thing again: leave it out.
+- The one exception is a genuine reopening: the reply asks for that same work
+  again, after it had been settled. Then return that closed item's id, with
+  the full item, and the Inbox records a reopen for it.
+- A different or narrower ask is a new item and is returned without an id.
+  Never dress a settled item up as new work.
 
 ## Fields
 
@@ -139,6 +158,23 @@ function renderOpenItems(openItems: Item[]): string {
   const more =
     rest > 0 ? `\n(${rest} more open items are not shown.)` : "";
   return `${JSON.stringify(shown, null, 2)}${more}`;
+}
+
+function renderRecentlyClosed(recentlyClosed: Item[]): string {
+  if (recentlyClosed.length === 0) {
+    return "(none — nothing closed in the last day)";
+  }
+  return JSON.stringify(
+    recentlyClosed.map((item) => ({
+      id: item.id,
+      kind: item.kind,
+      text: item.text,
+      ...(item.closedAt === undefined ? {} : { closedAt: item.closedAt }),
+      ...(item.closure === undefined ? {} : { closedHow: item.closure.how }),
+    })),
+    null,
+    2,
+  );
 }
 
 function clamp(text: string, limit: number): string {

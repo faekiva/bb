@@ -1,5 +1,5 @@
 import { EmptyState } from "@/components/ui/empty-state";
-import { EVENT_LABELS, formatWhen } from "./events.js";
+import { eventLabel, formatWhen } from "./events.js";
 import { PressButton } from "./press-button.js";
 import type { ThreadActions } from "./use-press.js";
 import type { InboxEvent } from "./types.js";
@@ -31,7 +31,7 @@ export function ChangelogList({
         >
           <span className="text-subtle-foreground">{formatWhen(event.at)}</span>
           <span className="font-medium text-foreground">
-            {EVENT_LABELS[event.kind]}
+            {eventLabel(event.kind)}
           </span>
           <button
             type="button"

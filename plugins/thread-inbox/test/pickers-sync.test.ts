@@ -258,7 +258,11 @@ describe("given a picker the user answered", () => {
         evidence: "answered in the thread: Local SQLite",
       },
     });
-    expect(await b.store.listEvents({})).toEqual([
+    expect(
+      (await b.store.listEvents({})).filter(
+        (event) => event.kind === "item-closed",
+      ),
+    ).toEqual([
       expect.objectContaining({
         kind: "item-closed",
         itemId: items[0]?.id,
@@ -268,7 +272,11 @@ describe("given a picker the user answered", () => {
 
     const again = await b.sync.sync("thr-1");
     expect(again.closed).toBe(0);
-    expect(await b.store.listEvents({})).toHaveLength(1);
+    expect(
+      (await b.store.listEvents({})).filter(
+        (event) => event.kind === "item-closed",
+      ),
+    ).toHaveLength(1);
   });
 });
 
@@ -399,5 +407,92 @@ describe("given a thread's open items after a picker was recorded", () => {
     expect(outcome.dropped).toBe(1);
     expect(items.filter((item) => item.kind === "status")).toHaveLength(1);
     expect(model.requests[0]?.prompt).toContain('"waitingPicker": true');
+  });
+});
+
+describe("given a second interaction that asks the exact same question", () => {
+  it("then the new picker is adopted onto the one card instead of adding another", async () => {
+    const b = bench();
+    b.setPending([DATABASE_QUESTION]);
+    await b.sync.sync("thr-1");
+    const [first] = await openItems(b.store);
+
+    b.setPending([{ ...DATABASE_QUESTION, interactionId: "pint_2" }]);
+    const outcome = await b.sync.sync("thr-1");
+
+    expect(outcome).toMatchObject({ created: 0, updated: 1 });
+    expect(outcome.newBlockers).toEqual([]);
+    const items = await openItems(b.store);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.id).toBe(first?.id);
+    expect(items[0]?.picker).toEqual({
+      interactionId: "pint_2",
+      questionId: "q0",
+    });
+  });
+
+  it("then answering the newer interaction closes that one card", async () => {
+    const b = bench();
+    b.setPending([DATABASE_QUESTION]);
+    await b.sync.sync("thr-1");
+    b.setPending([{ ...DATABASE_QUESTION, interactionId: "pint_2" }]);
+    await b.sync.sync("thr-1");
+
+    b.settle(
+      askUserQuestionInteraction({
+        ...DATABASE_QUESTION,
+        interactionId: "pint_2",
+        status: "resolved",
+        answer: "Local SQLite",
+      }),
+    );
+    const outcome = await b.sync.sync("thr-1");
+
+    expect(outcome.closed).toBe(1);
+    const items = await openItems(b.store);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      status: "closed",
+      closure: {
+        how: "answered",
+        evidence: "answered in the thread: Local SQLite",
+      },
+    });
+  });
+});
+
+describe("given a question whose picker was already answered", () => {
+  it("then asking it again is a new card, never a resurrected one", async () => {
+    const b = bench();
+    b.setPending([DATABASE_QUESTION]);
+    await b.sync.sync("thr-1");
+    const [answered] = await openItems(b.store);
+
+    b.settle(
+      askUserQuestionInteraction({
+        ...DATABASE_QUESTION,
+        status: "resolved",
+        answer: "Local SQLite",
+      }),
+    );
+    await b.sync.sync("thr-1");
+    expect((await openItems(b.store))[0]?.status).toBe("closed");
+
+    b.setPending([{ ...DATABASE_QUESTION, interactionId: "pint_3" }]);
+    const outcome = await b.sync.sync("thr-1");
+
+    expect(outcome.created).toBe(1);
+    const items = await openItems(b.store);
+    expect(items).toHaveLength(2);
+    const [settled, fresh] = items;
+    expect(settled?.id).toBe(answered?.id);
+    expect(settled?.status).toBe("closed");
+    expect(fresh?.status).toBe("open");
+    expect(fresh?.picker?.interactionId).toBe("pint_3");
+    expect(
+      (await b.store.listEvents({})).filter(
+        (event) => event.kind === "item-reopened",
+      ),
+    ).toEqual([]);
   });
 });

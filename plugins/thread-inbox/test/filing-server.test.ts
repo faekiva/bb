@@ -187,7 +187,11 @@ describe("given an open Find whose text names a plan node", () => {
       hostId: "host-1",
       input: { path: "/repo/plugins/x", substrateDir: null },
     });
-    expect(eventsOf(await host.plugin.harness.behavior.callRpc("changelog_list", {}))).toEqual([]);
+    expect(
+      eventsOf(await host.plugin.harness.behavior.callRpc("changelog_list", {})),
+    ).toEqual([
+      expect.objectContaining({ kind: "item-created", itemId: item.id }),
+    ]);
     expect((await host.store.getItem(item.id))?.status).toBe("open");
   });
 
@@ -234,6 +238,7 @@ describe("given an open Find whose text names a plan node", () => {
     expect(events.map((event) => event.kind).sort()).toEqual([
       "find-filed",
       "item-closed",
+      "item-created",
     ]);
     expect(events.find((event) => event.kind === "find-filed")).toMatchObject({
       threadId: "thr-1",
@@ -461,7 +466,9 @@ describe("given a filing that the machine refuses", () => {
     expect((await host.store.getItem(item.id))?.status).toBe("open");
     expect(
       eventsOf(await host.plugin.harness.behavior.callRpc("changelog_list", {})),
-    ).toEqual([]);
+    ).toEqual([
+      expect.objectContaining({ kind: "item-created", itemId: item.id }),
+    ]);
     expect(
       host.plugin.harness.logEntries.some((entry) =>
         entry.message.includes("could not file"),
