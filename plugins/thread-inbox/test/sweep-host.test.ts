@@ -68,7 +68,7 @@ describe("given a thread's checkout with work that never left the machine", () =
       "git rev-parse --verify": ok("1111111\n"),
       "git diff HEAD": ok("diff --git a/src/upload.ts b/src/upload.ts\n+retry\n"),
       "git log --max-count=40": ok(COMMIT_LOG),
-    });
+    }, ["/repo/wt"]);
 
     const state = await sweepHostHandlers(host).workspaceState({
       path: "/repo/wt",
@@ -98,7 +98,7 @@ describe("given a thread's checkout with work that never left the machine", () =
   it("then a directory that is not a repository has nothing to lose", async () => {
     const { deps: host } = deps({
       "git rev-parse --show-toplevel": fail("not a git repository"),
-    });
+    }, ["/tmp/plain"]);
 
     expect(
       await sweepHostHandlers(host).workspaceState({ path: "/tmp/plain" }),
@@ -120,7 +120,7 @@ describe("given a thread's checkout with work that never left the machine", () =
       "git rev-parse --abbrev-ref": ok("bb/work\n"),
       "git symbolic-ref --short": fail("no origin"),
       "git status --porcelain": fail("fatal: index is locked"),
-    });
+    }, ["/repo/wt"]);
 
     const state = await sweepHostHandlers(host).workspaceState({
       path: "/repo/wt",
@@ -131,15 +131,14 @@ describe("given a thread's checkout with work that never left the machine", () =
   });
 });
 
-describe("given main has moved since an item opened", () => {
-  it("then the commits and the path probes come back for the judge", async () => {
+describe("given main has moved since an item opened", () => {  it("then the commits and the path probes come back for the judge", async () => {
     const { deps: host, calls } = deps(
       {
         "git rev-parse --show-toplevel": ok("/repo/wt\n"),
         "git rev-parse --verify": ok("refs/remotes/origin/main\n"),
         "git log origin/main": ok(COMMIT_LOG),
       },
-      ["/repo/wt/docs/runbook.md"],
+      ["/repo/wt", "/repo/wt/docs/runbook.md"],
     );
 
     const landed = await sweepHostHandlers(host).landedSince({
@@ -169,7 +168,7 @@ describe("given main has moved since an item opened", () => {
     const { deps: host } = deps({
       "git rev-parse --show-toplevel": ok("/repo/wt\n"),
       "git rev-parse --verify": fail("no such ref"),
-    });
+    }, ["/repo/wt"]);
 
     const landed = await sweepHostHandlers(host).landedSince({
       path: "/repo/wt",
@@ -182,5 +181,69 @@ describe("given main has moved since an item opened", () => {
       paths: [],
       problem: "the checkout has no main branch to read what landed",
     });
+  });
+});
+
+describe("given an environment recorded ready whose worktree was swept", () => {
+  it("then its state names the missing checkout instead of reading as a clean one", async () => {
+    const { deps: host, calls } = deps({}, []);
+
+    expect(
+      await sweepHostHandlers(host).workspaceState({ path: "/repo/gone" }),
+    ).toEqual({
+      path: "/repo/gone",
+      root: null,
+      branch: null,
+      defaultBranch: null,
+      uncommitted: [],
+      uncommittedDiff: "",
+      unpushed: [],
+      problem: "its worktree at /repo/gone no longer exists",
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("then what landed on main cannot be read, and the reason says why", async () => {
+    const { deps: host, calls } = deps({}, []);
+
+    expect(
+      await sweepHostHandlers(host).landedSince({
+        path: "/repo/gone",
+        since: "2026-12-01T00:00:00.000Z",
+        probePaths: ["docs/runbook.md"],
+      }),
+    ).toEqual({
+      commits: [],
+      paths: [],
+      problem: "its worktree at /repo/gone no longer exists",
+    });
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("given a checkout git cannot be run in at all", () => {
+  it("then the state reports the failure instead of claiming nothing would be lost", async () => {
+    const host: FilingHostDeps = {
+      fs: {
+        exists: async () => true,
+        isDirectory: async () => true,
+        readdir: async () => [],
+        readFile: async () => "",
+      },
+      run: async () => {
+        throw new Error("spawn git EACCES");
+      },
+      env: () => undefined,
+      homedir: () => "/home/kiva",
+      fetch: async () => new Response(""),
+    };
+
+    const state = await sweepHostHandlers(host).workspaceState({
+      path: "/repo/wt",
+    });
+
+    expect(state.problem).toContain("could not run in /repo/wt");
+    expect(state.uncommitted).toEqual([]);
+    expect(state.unpushed).toEqual([]);
   });
 });
