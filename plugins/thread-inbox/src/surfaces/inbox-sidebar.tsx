@@ -5,6 +5,7 @@ import { Icon } from "@/components/ui/icon";
 import {
   inboxItems,
   threadForest,
+  waitingItems,
   type SidebarThread,
 } from "../ui/inbox-data.js";
 import { PANEL_PATH, parseInboxRoute, threadSubPath } from "../ui/route.js";
@@ -29,7 +30,7 @@ export function InboxSidebar({ subPath }: PluginNavPanelProps) {
   );
 
   const inbox = useMemo(
-    () => inboxItems(snapshot.items, snapshot.threads),
+    () => waitingItems(inboxItems(snapshot.items, snapshot.threads)),
     [snapshot.items, snapshot.threads],
   );
   const forest = useMemo(
