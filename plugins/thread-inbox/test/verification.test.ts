@@ -1,23 +1,33 @@
 import { describe, expect, it } from "vitest";
+import type { VerifiedPushes } from "../src/notifications/verified.js";
 import type { InboxStore, Item, NewItem } from "../src/store/types.js";
-import type { VerifierRequest, VerifierThreads } from "../src/verification/threads.js";
+import {
+  type VerifierRequest,
+  type VerifierThreads,
+  VerifierTimeoutError,
+} from "../src/verification/threads.js";
 import {
   type ClaimVerifier,
   createClaimVerifier,
 } from "../src/verification/verify.js";
-import { createTestStore } from "./fixtures.js";
+import { createTestStore, START } from "./fixtures.js";
 
 interface Hooks {
   onCheck?: () => Promise<void>;
 }
+
+const WINDOW_MS = 600_000;
+const STALE_AFTER_MS = WINDOW_MS * 2;
 
 interface Bench {
   store: InboxStore;
   verifier: ClaimVerifier;
   requests: VerifierRequest[];
   warnings: string[];
+  pushed: string[];
   hooks: Hooks;
   changes(): number;
+  advanceMs(ms: number): void;
   claim(input?: Partial<NewItem>): Promise<Item>;
 }
 
@@ -36,11 +46,23 @@ function createBench(
   const testStore = createTestStore();
   const requests: VerifierRequest[] = [];
   const warnings: string[] = [];
+  const pushed: string[] = [];
   const hooks: Hooks = {};
   let changes = 0;
+  let clock = Date.parse(START);
   const queued = [...replies];
+  const pushes: VerifiedPushes = {
+    async push(itemId) {
+      pushed.push(itemId);
+      return "pushed";
+    },
+    async flush() {
+      return { pushed: 0, failed: 0 };
+    },
+  };
 
   const threads: VerifierThreads = {
+    timeoutMs: WINDOW_MS,
     async check(request) {
       requests.push(request);
       await hooks.onCheck?.();
@@ -62,6 +84,7 @@ function createBench(
     changed: () => {
       changes += 1;
     },
+    pushes,
     ...(options.maxAttempts === undefined
       ? {}
       : { maxAttempts: options.maxAttempts }),
@@ -69,6 +92,7 @@ function createBench(
       ? {}
       : { concurrency: options.concurrency }),
     ...(options.shelved === undefined ? {} : { shelved: options.shelved }),
+    now: () => clock,
   });
 
   return {
@@ -76,8 +100,12 @@ function createBench(
     verifier,
     requests,
     warnings,
+    pushed,
     hooks,
     changes: () => changes,
+    advanceMs(ms) {
+      clock += ms;
+    },
     async claim(input = {}) {
       return testStore.store.createItem({
         threadId: "thr-1",
@@ -547,5 +575,262 @@ describe("given a shelved thread's claim", () => {
     expect(report).toMatchObject({ claims: 1, verified: 1 });
     expect(bench.requests).toHaveLength(1);
     expect((await bench.store.getItem(item.id))?.verification).toBe("verified");
+  });
+});
+
+describe("given a verifier that runs out of its window", () => {
+  it("then the claim keeps evidence of the stop and stays honestly unverified without a push", async () => {
+    const bench = createBench([
+      new VerifierTimeoutError({
+        timeoutMs: 600_000,
+        partial: "",
+        retryPending: false,
+      }),
+    ]);
+    const item = await bench.claim({ kind: "ask", blocking: true });
+    await bench.store.updateItem(item.id, { notifyPending: true });
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toEqual({
+      claims: 1,
+      verified: 0,
+      dismissed: 0,
+      failed: 1,
+      skipped: 0,
+    });
+    const settled = await bench.store.getItem(item.id);
+    expect(settled).toMatchObject({
+      status: "open",
+      verification: "unverified",
+    });
+    expect(settled?.verificationEvidence).toContain(
+      "still working after 10 min",
+    );
+    expect(settled?.closure).toBeUndefined();
+    expect(
+      (await bench.store.listEvents()).filter(
+        (event) => event.kind !== "item-created",
+      ),
+    ).toEqual([]);
+    expect(bench.pushed).toEqual([]);
+    expect(bench.warnings.join("\n")).toContain("still working after 10 min");
+  });
+
+  it("then the claim is not spawned over and over after that window is spent", async () => {
+    const bench = createBench([
+      new VerifierTimeoutError({
+        timeoutMs: 600_000,
+        partial: "the page was still loading",
+        retryPending: false,
+      }),
+    ]);
+    const item = await bench.claim();
+
+    await bench.verifier.verifyPending();
+    const again = await bench.verifier.verifyPending();
+    const third = await bench.verifier.verifyPending();
+
+    expect(again).toMatchObject({ failed: 0, skipped: 1 });
+    expect(third).toMatchObject({ failed: 0, skipped: 1 });
+    expect(bench.requests).toHaveLength(1);
+    const settled = await bench.store.getItem(item.id);
+    expect(settled?.verification).toBe("unverified");
+    expect(settled?.verificationEvidence).toContain("the page was still loading");
+    expect(bench.pushed).toEqual([]);
+  });
+
+  it("then a window lost while a provider retry was pending is tried once more", async () => {
+    const bench = createBench([
+      new VerifierTimeoutError({
+        timeoutMs: 600_000,
+        partial: "",
+        retryPending: true,
+      }),
+      verdict("verified", "503 confirmed on the second visit."),
+    ]);
+    const item = await bench.claim();
+
+    const first = await bench.verifier.verifyPending();
+    expect(first).toMatchObject({ failed: 1 });
+
+    const second = await bench.verifier.verifyPending();
+    expect(second).toMatchObject({ verified: 1 });
+    expect(bench.requests).toHaveLength(2);
+    expect((await bench.store.getItem(item.id))?.verification).toBe("verified");
+    expect(bench.pushed).toEqual([item.id]);
+  });
+});
+
+describe("given a claim a killed process left verifying", () => {
+  it("then the restart settles it to unverified with evidence, spawns nothing and pushes nothing", async () => {
+    const bench = createBench([]);
+    const item = await bench.claim({ kind: "ask", blocking: true });
+    await bench.store.updateItem(item.id, {
+      verification: "verifying",
+      notifyPending: true,
+    });
+
+    bench.advanceMs(STALE_AFTER_MS + 60_000);
+    const report = await bench.verifier.recoverStalled();
+
+    expect(report).toEqual({ reset: 1, kept: 0 });
+    const settled = await bench.store.getItem(item.id);
+    expect(settled).toMatchObject({
+      status: "open",
+      verification: "unverified",
+    });
+    expect(settled?.verificationEvidence).toContain(
+      "a previous run stopped while it was checking this",
+    );
+    expect(settled?.verificationEvidence).toContain("after 20 min");
+    expect(settled?.closure).toBeUndefined();
+    expect(
+      (await bench.store.listEvents()).filter(
+        (event) => event.kind !== "item-created",
+      ),
+    ).toEqual([]);
+    expect(bench.pushed).toEqual([]);
+    expect(bench.requests).toEqual([]);
+    expect(bench.warnings.join("\n")).toContain("went back to unverified");
+  });
+
+  it("then a check that may still be running is left alone", async () => {
+    const bench = createBench([]);
+    const item = await bench.claim();
+    await bench.store.updateItem(item.id, { verification: "verifying" });
+
+    bench.advanceMs(STALE_AFTER_MS - 60_000);
+    const report = await bench.verifier.recoverStalled();
+
+    expect(report).toEqual({ reset: 0, kept: 1 });
+    const untouched = await bench.store.getItem(item.id);
+    expect(untouched).toMatchObject({ verification: "verifying" });
+    expect(untouched?.verificationEvidence).toBeUndefined();
+    expect(bench.warnings).toEqual([]);
+    expect(bench.pushed).toEqual([]);
+  });
+
+  it("then the recovered claim is checked again by the next pass", async () => {
+    const bench = createBench([verdict("verified", "503 confirmed after restart.")]);
+    const item = await bench.claim();
+    await bench.store.updateItem(item.id, { verification: "verifying" });
+    bench.advanceMs(STALE_AFTER_MS + 60_000);
+
+    await bench.verifier.recoverStalled();
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toMatchObject({ claims: 1, verified: 1, skipped: 0 });
+    expect(bench.requests).toHaveLength(1);
+    const settled = await bench.store.getItem(item.id);
+    expect(settled).toMatchObject({
+      verification: "verified",
+      verificationEvidence: "503 confirmed after restart.",
+    });
+    expect(bench.pushed).toEqual([item.id]);
+  });
+
+  it("then a claim that is already settled is not disturbed", async () => {
+    const bench = createBench([]);
+    const verified = await bench.claim({ text: "One." });
+    const closed = await bench.claim({ text: "Two." });
+    await bench.store.updateItem(verified.id, { verification: "verified" });
+    await bench.store.closeItem(closed.id, { how: "moot" });
+
+    bench.advanceMs(STALE_AFTER_MS * 2);
+    const report = await bench.verifier.recoverStalled();
+
+    expect(report).toEqual({ reset: 0, kept: 0 });
+    expect((await bench.store.getItem(verified.id))?.verification).toBe(
+      "verified",
+    );
+    expect((await bench.store.getItem(closed.id))?.status).toBe("closed");
+  });
+});
+
+describe("given a claim rewritten while its check is failing", () => {
+  it("then the failure is dropped instead of becoming the new claim's evidence", async () => {
+    const bench = createBench([new Error("provider overloaded")]);
+    const item = await bench.claim({ kind: "ask", blocking: true });
+    await bench.store.updateItem(item.id, { notifyPending: true });
+    bench.hooks.onCheck = async () => {
+      await bench.store.updateItem(item.id, {
+        premise: "the staging health URL is slow now",
+        verification: "unverified",
+      });
+    };
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toEqual({
+      claims: 1,
+      verified: 0,
+      dismissed: 0,
+      failed: 0,
+      skipped: 1,
+    });
+    const rewritten = await bench.store.getItem(item.id);
+    expect(rewritten).toMatchObject({
+      status: "open",
+      verification: "unverified",
+      premise: "the staging health URL is slow now",
+    });
+    expect(rewritten?.verificationEvidence).toBeUndefined();
+    expect(
+      (await bench.store.listEvents()).filter(
+        (event) => event.kind !== "item-created",
+      ),
+    ).toEqual([]);
+    expect(bench.pushed).toEqual([]);
+    expect(bench.warnings.join("\n")).toContain(
+      "finished after the claim changed",
+    );
+    expect(bench.warnings.join("\n")).not.toContain("provider overloaded");
+  });
+
+  it("then a spent window on the old claim leaves no stop evidence on the new one", async () => {
+    const bench = createBench([
+      new VerifierTimeoutError({
+        timeoutMs: 600_000,
+        partial: "the page was still loading",
+        retryPending: false,
+      }),
+    ]);
+    const item = await bench.claim({ kind: "ask", blocking: true });
+    await bench.store.updateItem(item.id, { notifyPending: true });
+    bench.hooks.onCheck = async () => {
+      await bench.store.updateItem(item.id, {
+        premise: "the staging health URL is slow now",
+        verification: "unverified",
+      });
+    };
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toMatchObject({ failed: 0, skipped: 1 });
+    const rewritten = await bench.store.getItem(item.id);
+    expect(rewritten?.verification).toBe("unverified");
+    expect(rewritten?.verificationEvidence).toBeUndefined();
+    expect(bench.pushed).toEqual([]);
+    expect(bench.warnings.join("\n")).not.toContain("still working after");
+  });
+
+  it("then a claim that was settled by hand before the failure lands keeps its own state", async () => {
+    const bench = createBench([new Error("the host went away")]);
+    const item = await bench.claim();
+    bench.hooks.onCheck = async () => {
+      await bench.store.closeItem(item.id, { how: "handled" });
+    };
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toMatchObject({ failed: 0, skipped: 1 });
+    const settled = await bench.store.getItem(item.id);
+    expect(settled).toMatchObject({
+      status: "closed",
+      closure: { how: "handled" },
+    });
+    expect(settled?.verification).toBe("unverified");
+    expect(bench.pushed).toEqual([]);
   });
 });

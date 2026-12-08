@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
+import { errorMessage } from "../../errors.js";
 import {
   type CreateIssueInput,
   type CreatePlanTaskInput,
@@ -9,6 +10,7 @@ import {
   type InspectInput,
   type InspectOutput,
   type StoreInspection,
+  type WorkspacePresence,
 } from "../host-contract.js";
 import {
   type FilingFs,
@@ -50,6 +52,59 @@ export interface FilingHostDeps {
 
 const MAX_DETAIL_CHARS = 400;
 
+export const COMMAND_UNRUNNABLE = -1;
+
+export interface RepoReading {
+  readonly repo: FilingRepoInspection | null;
+  readonly reason: string | null;
+}
+
+export async function workspacePresence(
+  deps: Pick<FilingHostDeps, "fs">,
+  path: string,
+): Promise<WorkspacePresence> {
+  if (!(await deps.fs.exists(path))) {
+    return { present: false, reason: `its worktree at ${path} no longer exists` };
+  }
+  if (!(await deps.fs.isDirectory(path))) {
+    return { present: false, reason: `${path} is not a directory` };
+  }
+  return { present: true, reason: null };
+}
+
+export async function runIn(
+  deps: FilingHostDeps,
+  path: string,
+  argv: readonly string[],
+  options: { env?: Readonly<Record<string, string>> } = {},
+): Promise<CommandResult> {
+  try {
+    return await deps.run(argv, {
+      cwd: path,
+      ...(options.env === undefined ? {} : { env: options.env }),
+    });
+  } catch (error: unknown) {
+    const presence = await workspacePresence(deps, path);
+    return {
+      code: COMMAND_UNRUNNABLE,
+      stdout: "",
+      stderr:
+        presence.reason ??
+        `${argv[0] ?? "the command"} could not run in ${path}: ${errorMessage(error)}`,
+    };
+  }
+}
+
+export function checkedRunner(deps: FilingHostDeps): CommandRunner {
+  return (argv, options) =>
+    runIn(
+      deps,
+      options.cwd,
+      argv,
+      options.env === undefined ? {} : { env: options.env },
+    );
+}
+
 function tail(result: CommandResult): string {
   const text = result.stderr.trim() || result.stdout.trim();
   const line = text.split("\n").at(-1) ?? `exit ${String(result.code)}`;
@@ -77,37 +132,57 @@ function firstUrl(text: string): string {
 export async function inspectRepo(
   deps: FilingHostDeps,
   path: string,
-): Promise<FilingRepoInspection | null> {
-  const top = await deps.run(["git", "rev-parse", "--show-toplevel"], {
-    cwd: path,
-  });
-  if (top.code !== 0) return null;
+): Promise<RepoReading> {
+  const presence = await workspacePresence(deps, path);
+  if (presence.reason !== null) return { repo: null, reason: presence.reason };
+  const top = await runIn(deps, path, ["git", "rev-parse", "--show-toplevel"]);
+  if (top.code !== 0) {
+    return {
+      repo: null,
+      reason: `git could not read a checkout at ${path}: ${tail(top)}`,
+    };
+  }
   const root = firstLine(top.stdout);
-  if (root === "") return null;
-  const remote = await deps.run(["git", "remote", "get-url", "origin"], {
-    cwd: root,
-  });
+  if (root === "") {
+    return {
+      repo: null,
+      reason: `git named no repository root at ${path}`,
+    };
+  }
+  const remote = await runIn(deps, root, ["git", "remote", "get-url", "origin"]);
   const url = remote.code === 0 ? firstLine(remote.stdout) : "";
   const parsed = url === "" ? null : parseRemoteUrl(url);
   if (parsed === null) {
     return {
-      root,
-      forge: null,
-      host: null,
-      repo: null,
-      problem: url === "" ? null : `the repository's origin remote is not a forge URL (${url})`,
+      repo: {
+        root,
+        forge: null,
+        host: null,
+        repo: null,
+        problem:
+          url === ""
+            ? null
+            : `the repository's origin remote is not a forge URL (${url})`,
+      },
+      reason: null,
     };
   }
   const problem = remoteProblem(parsed);
   if (problem !== null) {
-    return { root, forge: null, host: null, repo: null, problem };
+    return {
+      repo: { root, forge: null, host: null, repo: null, problem },
+      reason: null,
+    };
   }
   return {
-    root,
-    forge: forgeOf(parsed.host),
-    host: parsed.host,
-    repo: parsed.repo,
-    problem: null,
+    repo: {
+      root,
+      forge: forgeOf(parsed.host),
+      host: parsed.host,
+      repo: parsed.repo,
+      problem: null,
+    },
+    reason: null,
   };
 }
 
@@ -130,15 +205,11 @@ export async function inspectStore(
       reason: `no workflow-substrate checkout was found from ${substrateDir ?? start}; set the Workflow-substrate checkout setting`,
     };
   }
-  const check = await deps
-    .run(["sh", substrateScriptPath(substrate.root), "--check"], {
-      cwd: substrate.root,
-    })
-    .catch((error: unknown) => ({
-      code: 1,
-      stdout: "",
-      stderr: error instanceof Error ? error.message : String(error),
-    }));
+  const check = await runIn(deps, substrate.root, [
+    "sh",
+    substrateScriptPath(substrate.root),
+    "--check",
+  ]);
   const output = `${check.stdout}\n${check.stderr}`;
   if (output.includes("store ok")) {
     return { state: "reachable", reason: null };
@@ -163,9 +234,11 @@ export async function createPlanTask(
   deps: FilingHostDeps,
   input: CreatePlanTaskInput,
 ): Promise<{ taskId: string }> {
-  const result = await deps.run(
+  const result = await runIn(
+    deps,
+    input.root,
     ["ws", "new", input.plan, input.node, input.title, "--no-start"],
-    { cwd: input.root, env: { SUBSTRATE_ACTOR: input.actor } },
+    { env: { SUBSTRATE_ACTOR: input.actor } },
   );
   if (result.code !== 0) {
     throw new Error(`ws new refused to file it: ${tail(result)}`);
@@ -183,23 +256,20 @@ export async function createStoreTask(
   deps: FilingHostDeps,
   input: CreateStoreTaskInput,
 ): Promise<{ taskId: string }> {
-  const result = await deps.run(
-    [
-      "sh",
-      substrateScriptPath(input.root),
-      "--role",
-      "workstation",
-      "--",
-      "decide",
-      "--kind",
-      "created",
-      "--title",
-      input.title,
-      "--actor",
-      input.actor,
-    ],
-    { cwd: input.root },
-  );
+  const result = await runIn(deps, input.root, [
+    "sh",
+    substrateScriptPath(input.root),
+    "--role",
+    "workstation",
+    "--",
+    "decide",
+    "--kind",
+    "created",
+    "--title",
+    input.title,
+    "--actor",
+    input.actor,
+  ]);
   if (result.code !== 0) {
     throw new Error(`the workflow store refused the task: ${tail(result)}`);
   }
@@ -314,20 +384,17 @@ export async function createGithubIssue(
   input: CreateIssueInput,
 ): Promise<{ url: string }> {
   const target = refuseUnsafeTarget(input);
-  const result = await deps.run(
-    [
-      "gh",
-      "issue",
-      "create",
-      "--repo",
-      target.repo,
-      "--title",
-      input.title,
-      "--body",
-      input.body,
-    ],
-    { cwd: input.path },
-  );
+  const result = await runIn(deps, input.path, [
+    "gh",
+    "issue",
+    "create",
+    "--repo",
+    target.repo,
+    "--title",
+    input.title,
+    "--body",
+    input.body,
+  ]);
   if (result.code !== 0) {
     throw new Error(`GitHub refused the issue: ${tail(result)}`);
   }
@@ -343,11 +410,15 @@ export async function createGithubIssue(
 export function filingHostHandlers(deps: FilingHostDeps) {
   return {
     async inspect(input: InspectInput): Promise<InspectOutput> {
-      const [repo, substrate] = await Promise.all([
-        inspectRepo(deps, input.path),
+      const [workspace, substrate] = await Promise.all([
+        workspacePresence(deps, input.path),
         inspectSubstrate(deps.fs, input.substrateDir ?? input.path),
       ]);
+      const repo = workspace.present
+        ? (await inspectRepo(deps, input.path)).repo
+        : null;
       return {
+        workspace,
         repo,
         substrate:
           substrate === null

@@ -18,6 +18,8 @@ interface FakeOptions {
   contents?: Record<string, string>;
   results?: Record<string, CommandResult>;
   fetch?: typeof fetch;
+  swept?: readonly string[];
+  throws?: readonly string[];
 }
 
 interface Recorded {
@@ -29,9 +31,10 @@ function fakeDeps(options: FakeOptions = {}) {
   const calls: Recorded[] = [];
   const contents = options.contents ?? {};
   const results = options.results ?? {};
+  const swept = options.swept ?? [];
   const fs: FilingFs = {
-    exists: async () => false,
-    isDirectory: async () => false,
+    exists: async (path) => !swept.includes(path),
+    isDirectory: async (path) => !swept.includes(path),
     readdir: async (path) => {
       throw new Error(`no such directory ${path}`);
     },
@@ -41,10 +44,14 @@ function fakeDeps(options: FakeOptions = {}) {
       return found;
     },
   };
+  const throws = options.throws ?? [];
   const deps: FilingHostDeps = {
     fs,
     run: async (argv, runOptions) => {
       calls.push({ argv: [...argv], options: runOptions });
+      if (throws.includes(argv[0] ?? "")) {
+        throw new Error(`spawn ${argv[0] ?? ""} ENOENT`);
+      }
       return (
         results[argv.join(" ")] ?? {
           code: 1,
@@ -380,6 +387,87 @@ describe("given a GitHub thread branch", () => {
     expect(calls.at(-1)?.options).toEqual({ cwd: "/code/bb" });
   });
 
+  it("then a worktree swept before gh runs reads as gone, never as a spawn error", async () => {
+    const { harness } = entryFor({
+      results: {
+        "git rev-parse --show-toplevel": {
+          code: 0,
+          stdout: "/repo\n",
+          stderr: "",
+        },
+        "git remote get-url origin": {
+          code: 0,
+          stdout: "git@github.com:faekiva/bb.git\n",
+          stderr: "",
+        },
+      },
+      swept: ["/repo"],
+      throws: ["gh"],
+    });
+
+    const output = await harness.experimental_call("observePullRequests", {
+      targets: [{ path: "/repo/wt", branch: "bb/entei" }],
+    });
+
+    expect(output.results[0].pr).toBeNull();
+    expect(output.results[0].problem).toContain(
+      "its worktree at /repo no longer exists",
+    );
+    expect(JSON.stringify(output)).not.toContain("ENOENT");
+  });
+
+  it("then one swept worktree does not stop another repo's pull request", async () => {
+    const { harness } = entryFor({
+      results: {
+        "git rev-parse --show-toplevel": {
+          code: 0,
+          stdout: "/code/bb\n",
+          stderr: "",
+        },
+        "git remote get-url origin": {
+          code: 0,
+          stdout: "git@github.com:faekiva/bb.git\n",
+          stderr: "",
+        },
+        [GH_LIST]: {
+          code: 0,
+          stdout: JSON.stringify([
+            {
+              number: 21,
+              title: "Thread inbox PRs",
+              state: "OPEN",
+              url: "https://github.com/faekiva/bb/pull/21",
+              isDraft: false,
+              headRefName: "bb/entei",
+              baseRefName: "main",
+              mergeable: "MERGEABLE",
+              mergeStateStatus: "CLEAN",
+              reviewDecision: "APPROVED",
+              statusCheckRollup: [],
+            },
+          ]),
+          stderr: "",
+        },
+      },
+      swept: ["/repo/gone"],
+    });
+
+    const output = await harness.experimental_call("observePullRequests", {
+      targets: [
+        { path: "/repo/gone", branch: "bb/swept" },
+        { path: "/code/bb", branch: "bb/entei" },
+      ],
+    });
+
+    expect(output.results).toHaveLength(2);
+    expect(output.results[0]).toMatchObject({
+      pr: null,
+      problem: "its worktree at /repo/gone no longer exists",
+    });
+    expect(output.results[1]?.pr?.number).toBe(21);
+    expect(output.results[1]?.problem).toBeNull();
+  });
+
   it.each([
     { status: "BLOCKED", expected: "blocked" },
     { status: "BEHIND", expected: "behind" },
@@ -512,6 +600,51 @@ describe("given a branch or remote that cannot be used safely", () => {
     });
 
     expect(output.results[0].problem).toContain("not a git repository");
+  });
+
+  it("then a swept worktree reads as gone and the other targets still come back", async () => {
+    const { harness } = entryFor({
+      results: forgejoRepo(),
+      swept: ["/repo/gone"],
+      contents: {
+        [CREDENTIALS]: `https://kiva:${TOKEN}@mira.example.test\n`,
+      },
+      fetch: forgejoFetch(
+        {
+          [PULLS]: () =>
+            json([
+              pull({ head: { ref: "bb/entei", sha: "abc123" } }),
+              pull({
+                number: 13,
+                html_url: "https://mira.example.test/p/13",
+                head: { ref: "bb/other", sha: "def" },
+              }),
+            ]),
+          "/commits/": () => json({ state: "success", statuses: [] }),
+          "/reviews": () => json([]),
+        },
+        [],
+      ),
+    });
+
+    const output = await harness.experimental_call("observePullRequests", {
+      targets: [
+        { path: "/repo/gone", branch: "bb/swept" },
+        { path: "/repo/a", branch: "bb/entei" },
+        { path: "/repo/b", branch: "bb/other" },
+      ],
+    });
+
+    expect(output.results).toHaveLength(3);
+    expect(output.results[0]).toMatchObject({
+      pr: null,
+      problem: "its worktree at /repo/gone no longer exists",
+    });
+    expect(output.results.slice(1).map((result) => result.pr?.number)).toEqual([
+      12, 13,
+    ]);
+    expect(output.results[1]?.problem).toBeNull();
+    expect(output.results[2]?.problem).toBeNull();
   });
 });
 
