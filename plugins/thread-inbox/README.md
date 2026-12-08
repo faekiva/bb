@@ -24,10 +24,11 @@ next.
 | `src/model/client.ts`           | The real `ModelClient`: one hidden worker thread per extraction, archived and stopped in `finally`.                                                                                                                                                                                    |
 | `src/extraction/extract.ts`     | One idle: reply plus open items in, new items and closures out, unmentioned items carried over; a thread's one Status is rewritten in place, and a restatement of a recently closed item is not a new card.                                                                         |
 | `src/extraction/prompt.ts`      | The single prompt, where the six kinds, the closing rules and the blocking rule are stated once.                                                                                                                                                                                       |
-| `src/extraction/recent.ts`      | The bounded "recently closed" set (a day, twenty items) the prompt shows and the reconciliation refuses to restate; an explicit id reopens through `reopenItem`.                                                                                                                        |
+| `src/extraction/recent.ts`      | The bounded "recently closed" set (a day, twenty items) the prompt shows and the reconciliation refuses to restate; an explicit id reopens through `reopenItem`, and an item carrying a `picker` is never in the set, so a dismissed card cannot be revived with its dead interaction.                                                        |
 | `src/extraction/schema.ts`      | The lenient per-entry parse of the model's JSON; a kind outside the six is dropped and counted.                                                                                                                                                                                        |
-| `src/lifecycle/idle.ts`         | The `thread.idle` handler: guards (visible, not ours, not archived), the picker sync that runs with or without a reply, extraction when there is one, and per-thread serialization.                                                                                                    |
-| `src/lifecycle/archive.ts`      | `thread.archived` closes every open item with `thread archived`; `thread.unarchived` reopens exactly those.                                                                                                                                                                            |
+| `src/lifecycle/idle.ts`         | The `thread.idle` handler: guards (visible, not ours, not archived), the picker sync that runs with or without a reply, extraction when there is one, per-thread serialization through the shared queue, and no push for a thread that turned out archived.                                                                                                    |
+| `src/lifecycle/queue.ts`        | The per-thread queue the idle handler and the archive handlers share, so an archive's closure always runs after the work already in flight for that thread.                                                                                                                                                                            |
+| `src/lifecycle/archive.ts`      | `thread.archived` closes every open item with `thread archived`; `thread.unarchived` reopens exactly those. `closeOpenItems` is the same closure the picker sync applies when its own pass finds the thread archived, and `ArchivedProbe` is the live re-read every writer consults.                                                                        |
 | `src/lifecycle/backfill.ts`     | The first-run backfill: every open thread's latest reply, bounded concurrency, one failure does not stop the rest.                                                                                                                                                                     |
 | `src/verification/claim.ts`     | What counts as a claim worth checking (an open item with a `premise`) and the key a settled check is remembered by.                                                                                                                                                                    |
 | `src/verification/prompt.ts`    | The verifier thread's brief: read-only checks, the claim quoted as data, the bounded verdict it must return.                                                                                                                                                                           |
@@ -38,7 +39,7 @@ next.
 | `src/notifications/text.ts`     | The push copy: `Blocked: <thread>` / `Your task: <thread>`, the body cut to the notification limits.                                                                                                                                                                                   |
 | `src/pending/picker.ts`         | The answer picker as data: which pending interaction is an `ask_question` card, its questions (prompt, short label, options, multi-select, free text) and how one question becomes an item's text, explanation and answers.                                                              |
 | `src/pending/source.ts`         | The bb SDK boundary: `threads.interactions.list` for a thread's live pickers and `threads.interactions.get` for one that has settled, both parsed and both answering "could not read" rather than "nothing there".                                                                       |
-| `src/pending/sync.ts`           | The reconciliation: live questions become blocking Asks keyed by interaction and question, an unchanged one is only touched, a settled one closes with its answer or its withdrawal reason, a closed one is never reopened, and every pass is serialized per thread.                     |
+| `src/pending/sync.ts`           | The reconciliation: live questions become blocking Asks keyed by interaction and question, an unchanged one is only touched, a settled one closes with its answer or its withdrawal reason, a closed one is never reopened, and every pass is serialized per thread. A thread already archived writes nothing, and one that turns out archived after the writes has them closed as `archived`.                     |
 | `src/notifications/announce.ts` | The one push path: `notifyBlockers` for the new blockers plus `notifyPending` for the ones resting on a claim, shared by the idle handler and the picker paths.                                                                                                                       |
 | `src/notifications/deliver.ts`  | Which blockers may push now: a blocker with no `premise` is sent at once, one resting on a claim is held and handed back to the caller.                                                                                                                                                |
 | `src/notifications/verified.ts` | The held push: `notifyPending` on the item, `isPushDue` (open, blocking, Ask or Your-task, verified, still holding its push), the per-item in-flight key, the deliver-and-mark, and the debt flush a later pass runs.                                                                  |
@@ -109,12 +110,13 @@ next.
 | `src/ui/item-answers.tsx` | The composer on every row: the suggested answers (when extraction gave any) with their route labels and flips, the free-text reply, Explain, the pending line with Undo, and the result notice. |
 | `src/ui/*` (rest) | Presentation only: `item-row`, `thread-groups`, `changelog-list`, `kinds` labels and icons, `events` labels and relative times, `route` subPath parsing, `types` derived from the rpc contract. |
 | `test/store-contract.ts` | The shared contract suite, run unchanged against both backends: creation (with its `item-created` event and clamped reason), reads, patches, closures, reopens, and the event feed. |
-| `test/extraction.test.ts` | One idle on the in-memory store: the six kinds, carry-over, closures, the one Status rewritten in place with a stable id, a restatement of a recently closed item creating nothing, a genuinely new ask still created, a real reopen through `reopenItem`, and one `item-created` per created item. |
+| `test/extraction.test.ts` | One idle on the in-memory store: the six kinds, carry-over, closures, the one Status rewritten in place with a stable id, a restatement of a recently closed item creating nothing, a genuinely new ask still created, a real reopen through `reopenItem`, one `item-created` per created item, nothing written when the thread turned out archived, and a dismissed picker's question returning as a new non-picker Ask. |
 | `test/server.test.ts` | The whole plugin through the bb plugin test harness: idles, focus, archive, install backfill, the thread read, the realtime refresh, and the answer boundary (press, three-second window, Undo, fork, closed item) against the fake host's `threads.send` / `threads.fork`. |
 | `test/pickers.test.ts` | The picker parse on its own: the `ask_question` payload's questions, options and order, a provider `user_question`, the fallbacks for a missing short label, a multi-select question, the item it becomes (headline, explanation, answers with the recommended one first and a clean message), and every closure reason. |
-| `test/pickers-sync.test.ts` | The reconciliation on the in-memory store: one Ask per question with no reply at all, a second pass adding nothing, a changed question refreshed in place, the answer and the withdrawal closing it once, a closed picker never reopened, an unreadable picker changing nothing, and extraction neither rewriting nor restating a picker's Ask. |
+| `test/pickers-sync.test.ts` | The reconciliation on the in-memory store: one Ask per question with no reply at all, a second pass adding nothing, a changed question refreshed in place, the answer and the withdrawal closing it once, a closed picker never reopened, an unreadable picker changing nothing, extraction neither rewriting nor restating a picker's Ask, a thread already archived writing and announcing nothing, and a thread archived mid-pass having its Ask closed as `archived`. |
 | `test/pickers-server.test.ts` | The same path through the whole plugin and its fake host: an idle with no reply, `interaction.pending`, exactly one push across an idle, the event and a restart, closure on answer and on dismissal, the periodic reconciliation, the startup pass, the silent install backfill, a shelved thread that is recorded but never pushed, no items for hidden workers or another plugin's card, and the answer press on the resulting Ask. |
 | `test/picker-fixtures.ts` | The `ask_question` and provider-question interactions the picker tests drive, shaped exactly as bb stores them. |
+| `test/lifecycle-races.test.ts` | The two live lifecycle races through the whole plugin and its fake host: an archive landing while a reply is being read leaves nothing open, pushes nothing and reopens exactly what it closed on unarchive; an archive landing while a live question is read records nothing for that thread; and a dismissed picker Ask whose question the reply restates stays closed with no `item-reopened`, the restatement becoming one open non-picker Ask that reconciliation leaves alone. |
 | `test/answers.test.ts` | The answer queue on its own, with a manual clock: the window, Undo, replacement, a closed item, and Dispose. |
 | `test/app.test.tsx` | The frontend harness: the focus-reporting overlay (connection loss, unmount), the pane's six kind groups across threads, Shelved placement, the Changelog feed, a thread's subtree view, sidebar navigation, the answer row (recommended first, route labels and flips, free text, Explain, Undo), and a Find's `File it` button (the destination before the press, the exact press, the forge reason, a disabled Find with no destination, and a visible refusal). |
 | `test/inbox-data.test.ts` | The pure grouping: cross-thread kinds, subtree nesting, shelved partition, subtree counts, status line, verification labels. |
@@ -227,14 +229,17 @@ scraped.
   reason (`the question was dismissed without an answer`, `the question expired
   before it was answered`, …). A picker the plugin cannot read leaves its Ask
   open and logs it — absence is never read as an answer. A closed Ask is never
-  reopened, however long a stale list keeps reporting the question.
+  reopened, however long a stale list keeps reporting the question, and it is
+  never a reopen candidate for extraction either: a dismissed question the
+  reply asks again in prose becomes a new Ask with no `picker` behind it.
 - **When it runs.** `interaction.pending` records a card the moment bb commits
   it, `thread.idle` reconciles the thread (with or without a reply),
   `thread.active` and the 5-minute `picker-reconcile` schedule close what has
   settled while nothing else happened, a startup service discovers the cards
   already waiting across the open threads, and the install backfill records
   them too. Every path is serialized per thread, so an event and an idle
-  arriving together still produce one item.
+  arriving together still produce one item, and the archive handlers share the
+  idle handler's queue so a thread archived mid-pass ends with nothing open.
 - **It pushes like any other blocker.** A newly recorded question is a blocking
   Ask with no premise, so it takes the normal exactly-once path: the push is
   sent when the item is created, and never again for the same item. The startup
@@ -556,6 +561,26 @@ finished. Everything else is put in front of the user as a button.
   `item-reopened` — so a card never comes back as a silent new row. A different
   or narrower ask is a new item, and an item closed in the same run is never
   reopened by its own restatement.
+- **An archived thread is never written to.** The idle event's `archivedAt` is
+  a snapshot, and an extraction is a model call long, so the archive can land
+  while it runs. Two things keep requirement 23 true. `thread.archived` and
+  `thread.unarchived` run through the same per-thread queue as the idle
+  handler, so a closure always runs after the work already in flight for that
+  thread; and every writer re-reads the thread immediately before its writes —
+  extraction, the picker sync, and the announce step that decides whether to
+  push — so a thread that turned out archived gets no items, no `item-created`
+  and no push. A picker pass that finds the archive only after its own writes
+  closes what it wrote as `archived`, the same closure unarchive reverses. A
+  re-read that cannot be answered fails open: the store stays the source of
+  truth for what is open, and the queue's ordering still closes anything a
+  failed read let through.
+- **A closed picker's question is not yours to revive.** An item carrying a
+  `picker` is not part of the "recently closed" set, so the model never sees
+  its id and never returns it: a dismissed card cannot come back holding the
+  interaction that is already settled. If the reply genuinely asks that
+  question again in prose, the restatement is a new, ordinary Ask with no
+  `picker` — one open row that the live reconciliation leaves alone because it
+  belongs to no interaction.
 - **Only the six kinds exist.** `ITEM_KINDS` is the whole set; the extraction
   schema drops anything else, and the prompt says so in the same words.
 - **Extraction only closes what the reply shows.** A closure must name an open
