@@ -126,12 +126,27 @@ export const itemPatchSchema = z
     blocking: z.boolean(),
     premise: z.string(),
     verification: verificationStateSchema,
-    verificationEvidence: z.string(),
+    verificationEvidence: z.string().nullable(),
     notifyPending: z.boolean(),
     lastSeenAt: isoInstant,
   })
   .partial();
 export type ItemPatch = z.infer<typeof itemPatchSchema>;
+
+export function applyItemPatch(
+  current: Item,
+  patch: ItemPatch,
+  at: string,
+): Item {
+  const { verificationEvidence, ...rest } = patch;
+  const next: Item = { ...current, ...rest, updatedAt: at };
+  if (verificationEvidence === null) {
+    delete next.verificationEvidence;
+  } else if (verificationEvidence !== undefined) {
+    next.verificationEvidence = verificationEvidence;
+  }
+  return itemSchema.parse(next);
+}
 
 export const itemQuerySchema = z
   .object({
