@@ -25,6 +25,7 @@ export function recentlyClosed(
   return items
     .flatMap((item) => {
       if (item.status !== "closed" || item.closedAt === undefined) return [];
+      if (item.picker !== undefined) return [];
       const closedAt = Date.parse(item.closedAt);
       return Number.isNaN(closedAt) || closedAt < since
         ? []
