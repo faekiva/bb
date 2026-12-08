@@ -6,6 +6,7 @@ import {
   createDesktopReleaseConfig,
   createDesktopUpdateReleaseBaseUrl,
   resolveDesktopReleaseChannel,
+  resolveDesktopUpdateRepository,
 } from "./desktop-release-channel.mjs";
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
@@ -197,13 +198,22 @@ function resolveElectronBuilderConfig(baseConfig, env, electronBuilderArgs) {
   config.appId = releaseConfig.appId;
   config.artifactName = releaseConfig.artifactName;
   config.productName = releaseConfig.applicationName;
-  config.publish = [
-    {
-      channel: releaseChannel,
-      provider: "generic",
-      url: createDesktopUpdateReleaseBaseUrl(releaseConfig.releaseTag),
-    },
-  ];
+  const updateReleaseBaseUrl = createDesktopUpdateReleaseBaseUrl(
+    resolveDesktopUpdateRepository(env),
+    releaseConfig.releaseTag,
+  );
+  // null leaves app-update.yml out of the bundle, so electron-updater has no
+  // feed even if something enables it.
+  config.publish =
+    updateReleaseBaseUrl === null
+      ? null
+      : [
+          {
+            channel: releaseChannel,
+            provider: "generic",
+            url: updateReleaseBaseUrl,
+          },
+        ];
 
   return {
     config,
