@@ -15,7 +15,9 @@ export const EXTRACTION_ATTEMPTS_KEY = "extraction-attempts:v1";
 const EXTRACTION_ATTEMPT_LIMIT = 400;
 
 const extractionAttemptSchema = z.object({
-  reply: z.string().min(1),
+  reply: z.string().min(1).optional(),
+  failures: z.number().int().positive().optional(),
+  retryAt: z.string().min(1).optional(),
   at: z.string().min(1),
 });
 
@@ -56,7 +58,12 @@ export async function readExtractionAttempts(
 
 export async function writeExtractionAttempts(
   bb: PluginStorage,
-  attempts: Readonly<Record<string, { reply: string; at: string }>>,
+  attempts: Readonly<
+    Record<
+      string,
+      { reply?: string; failures?: number; retryAt?: string; at: string }
+    >
+  >,
 ): Promise<void> {
   const kept = Object.entries(attempts)
     .sort((left, right) => right[1].at.localeCompare(left[1].at))
