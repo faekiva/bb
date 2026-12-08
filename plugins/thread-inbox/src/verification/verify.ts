@@ -78,7 +78,10 @@ export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
     if (!(await stillClaims(item))) return "skipped";
     if (await parked(item.threadId)) {
       await deps.store
-        .updateItem(item.id, { verification: "unverified" })
+        .updateItem(item.id, {
+          verification: "unverified",
+          verificationEvidence: null,
+        })
         .catch(() => undefined);
       deps.log.warn(
         `premise check for ${item.id} in ${item.threadId} settled while the thread was shelved; leaving it unsettled`,
@@ -109,9 +112,15 @@ export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
       deps.log.warn(
         `premise check for ${item.id} in ${item.threadId} was left unfinished; checking it again`,
       );
-      await deps.store.updateItem(item.id, { verification: "unverified" });
+      await deps.store.updateItem(item.id, {
+        verification: "unverified",
+        verificationEvidence: null,
+      });
     }
-    await deps.store.updateItem(item.id, { verification: "verifying" });
+    await deps.store.updateItem(item.id, {
+      verification: "verifying",
+      verificationEvidence: null,
+    });
     announce();
 
     let output: string;
@@ -144,7 +153,10 @@ export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
   ): Promise<ClaimCheckOutcome> => {
     attempts.set(key, (attempts.get(key) ?? 0) + 1);
     await deps.store
-      .updateItem(item.id, { verification: "unverified" })
+      .updateItem(item.id, {
+        verification: "unverified",
+        verificationEvidence: null,
+      })
       .catch(() => undefined);
     deps.log.warn(`premise check for ${item.id} in ${item.threadId}: ${reason}`);
     announce();
