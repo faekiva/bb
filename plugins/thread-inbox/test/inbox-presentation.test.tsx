@@ -231,6 +231,110 @@ describe("given PR #681's parent thread and its five review seats", () => {
   });
 });
 
+describe("given a grandparent and a grandchild reporting a find, with a thread between them that reports none", () => {
+  const data: InboxData = {
+    items: [
+      item({
+        id: "i-parent-find",
+        threadId: "thr-parent",
+        kind: "find",
+        text: "The parent thread found a stale lock.",
+      }),
+      item({
+        id: "i-grandchild-find",
+        threadId: "thr-grandchild",
+        kind: "find",
+        text: "The grandchild thread found a missing preview.",
+      }),
+    ],
+    threads: [
+      thread("thr-parent", "Parent work"),
+      thread("thr-child", "Child work", "thr-parent"),
+      thread("thr-grandchild", "Grandchild work", "thr-child"),
+    ],
+  };
+
+  it("then both finds render once under one forest, with exact counts", async () => {
+    const { slot } = renderPanel(data);
+    showEverything(slot);
+
+    const finds = await slot.findByRole("region", { name: "Finds" });
+    expect(finds.querySelector("ul")?.children).toHaveLength(1);
+    expect(finds.querySelectorAll('[data-item-kind="find"]')).toHaveLength(2);
+    for (const id of ["i-parent-find", "i-grandchild-find"]) {
+      expect(
+        slot.container.querySelectorAll(`[data-item-id="${id}"]`),
+      ).toHaveLength(1);
+    }
+
+    const root = finds.querySelector('[data-thread-group="thr-parent"]');
+    const middle = finds.querySelector('[data-thread-group="thr-child"]');
+    expect(root?.contains(middle ?? null)).toBe(true);
+    expect(root?.textContent).toContain("2 open");
+    expect(middle?.textContent).toContain("1 open");
+    expect(finds.querySelector("h2 span")?.textContent).toBe("2");
+    slot.unmount();
+  });
+});
+
+describe("given a parent ask the default filter hides and a child ask that needs the user", () => {
+  const data: InboxData = {
+    items: [
+      item({
+        id: "i-parent-ask",
+        threadId: "thr-parent",
+        kind: "ask",
+        text: "Which colour should the badge be?",
+      }),
+      item({
+        id: "i-child-ask",
+        threadId: "thr-child",
+        kind: "ask",
+        text: "Which database should the migration use?",
+        blocking: true,
+      }),
+    ],
+    threads: [
+      thread("thr-parent", "Parent work"),
+      thread("thr-child", "Child work", "thr-parent"),
+    ],
+  };
+
+  it("then the child stays under its parent, once, and the hidden ask is not counted", async () => {
+    const { slot } = renderPanel(data);
+
+    const asks = await slot.findByRole("region", { name: "Asks" });
+    expect(asks.querySelectorAll('[data-item-kind="ask"]')).toHaveLength(1);
+    expect(
+      slot.container.querySelectorAll('[data-item-id="i-child-ask"]'),
+    ).toHaveLength(1);
+    expect(
+      slot.container.querySelectorAll('[data-item-id="i-parent-ask"]'),
+    ).toHaveLength(0);
+
+    const root = asks.querySelector('[data-thread-group="thr-parent"]');
+    expect(root?.textContent).toContain("1 open");
+    expect(asks.querySelector("h2 span")?.textContent).toBe("1");
+    expect(slot.getByText("1 more open item hidden")).toBeTruthy();
+
+    showEverything(slot);
+
+    expect(
+      await slot.findByText("Which colour should the badge be?"),
+    ).toBeTruthy();
+    expect(
+      slot.container.querySelectorAll('[data-item-id="i-child-ask"]'),
+    ).toHaveLength(1);
+    expect(
+      slot.container.querySelectorAll('[data-item-id="i-parent-ask"]'),
+    ).toHaveLength(1);
+    expect(
+      slot.container.querySelector('[aria-label="Asks"] h2 span')?.textContent,
+    ).toBe("2");
+    slot.unmount();
+  });
+});
+
 describe("given a thread whose only item is a mid-flight Status", () => {
   const data: InboxData = {
     items: [
