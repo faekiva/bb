@@ -18,7 +18,10 @@ import {
   closeItemsForArchivedThread,
   reopenItemsForUnarchivedThread,
 } from "./src/lifecycle/archive.js";
-import { createBackfill } from "./src/lifecycle/backfill.js";
+import {
+  createBackfill,
+  createExtractionCatchUp,
+} from "./src/lifecycle/backfill.js";
 import { createIdleHandler, isInboxThread } from "./src/lifecycle/idle.js";
 import { createThreadQueue } from "./src/lifecycle/queue.js";
 import { createThreadModelClient } from "./src/model/client.js";
@@ -55,7 +58,9 @@ import { PressError } from "./src/sweep/types.js";
 import {
   hasRunBackfill,
   markBackfillRan,
+  readExtractionAttempts,
   readSweepState,
+  writeExtractionAttempts,
   writeSweepState,
 } from "./src/store/kv.js";
 import { openPluginStorage } from "./src/store/plugin-storage.js";
@@ -297,6 +302,37 @@ export default async function plugin(bb: BbPluginApi) {
     changed: publishInbox,
   });
 
+  const extractionCatchUp = createExtractionCatchUp({
+    source: createSdkThreadSource(bb, bb.pluginId),
+    store,
+    extraction,
+    attempts: {
+      read: () => readExtractionAttempts(bb),
+      write: (next) => writeExtractionAttempts(bb, next),
+    },
+    shelved: shelvedIds,
+    queue: threadQueue,
+    log: bb.log,
+  });
+
+  const catchUpUnextracted = async (): Promise<void> => {
+    const report = await extractionCatchUp();
+    if (report.readThreadIds.length === 0) return;
+    await sweep.refreshHeld(report.readThreadIds);
+    publishInbox();
+    verification.start();
+  };
+
+  const runCatchUp = async (): Promise<void> => {
+    try {
+      await catchUpUnextracted();
+    } catch (error: unknown) {
+      bb.log.warn(
+        `thread-inbox could not catch up on unread threads: ${errorMessage(error)}`,
+      );
+    }
+  };
+
   bb.events.on("thread.idle", async ({ thread, lastAssistantText }) => {
     const shelved = await shelf.shelved(new Map()).catch(() => null);
     if (shelved === null || !shelved.has(thread.id)) {
@@ -425,6 +461,15 @@ export default async function plugin(bb: BbPluginApi) {
       }
     },
   });
+
+  bb.background.service("extraction-catch-up", {
+    async start() {
+      if (!(await hasRunBackfill(bb))) return;
+      await runCatchUp();
+    },
+  });
+
+  bb.background.schedule("extraction-catch-up", "*/20 * * * *", runCatchUp);
 
   bb.background.service("picker-reconcile", {
     async start() {

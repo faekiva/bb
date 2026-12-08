@@ -58,7 +58,13 @@ interface ItemFacts {
   status: ReadonlyMap<string, string>;
 }
 
-const THREAD_MENTION = /@thread:\s*thr_[A-Za-z0-9]+/g;
+const THREAD_MENTION = /@thread:\s*(thr_[A-Za-z0-9]+)/g;
+const CONTINUED_FROM = /^(?:continuing|continue)\s+from\s+/i;
+const CONTINUED_PREFIX = "Continued from ";
+const CONTINUED_THREAD = "Continued thread";
+const MAX_MENTION_DEPTH = 3;
+
+export type ThreadTitles = ReadonlyMap<string, string>;
 
 const NOT_CHECKED: VerificationBadge = {
   label: "Not checked yet",
@@ -91,9 +97,9 @@ const VERIFICATION_BADGES: Record<string, VerificationBadge> = {
   },
 };
 
-export function readableTitle(title: string): string {
-  const cleaned = title
-    .replace(/^(?:continuing|continue)\s+from\s+/i, "")
+function stripMentions(title: string): string {
+  return title
+    .replace(CONTINUED_FROM, "")
     .replace(/^(?:in|from|re)\s+(?=@thread:)/i, "")
     .replace(THREAD_MENTION, "")
     .replace(/\s+([,;:.])/g, "$1")
@@ -102,22 +108,80 @@ export function readableTitle(title: string): string {
     .replace(/\s+/g, " ")
     .replace(/[.\u2026]+$/, "")
     .trim();
-  return cleaned === "" ? title.trim() : cleaned;
 }
 
-export function readableThread(thread: InboxThread): InboxThread {
-  const title = readableTitle(thread.title);
+function mentionedIds(title: string): string[] {
+  return [...title.matchAll(THREAD_MENTION)].flatMap((match) => {
+    const id = match[1];
+    return id === undefined ? [] : [id];
+  });
+}
+
+function referencedTitle(
+  threadId: string,
+  titles: ThreadTitles | undefined,
+  depth: number,
+): string | undefined {
+  if (titles === undefined || depth >= MAX_MENTION_DEPTH) return undefined;
+  const raw = titles.get(threadId);
+  if (raw === undefined) return undefined;
+  const cleaned = readableTitleAt(raw, titles, depth + 1);
+  return cleaned === "" ? undefined : cleaned;
+}
+
+function readableTitleAt(
+  title: string,
+  titles: ThreadTitles | undefined,
+  depth: number,
+): string {
+  const continued = CONTINUED_FROM.test(title);
+  const stripped = stripMentions(title);
+  if (stripped !== "") return stripped;
+  const referenced = mentionedIds(title)
+    .map((threadId) => referencedTitle(threadId, titles, depth))
+    .find((found) => found !== undefined);
+  if (referenced === undefined) return CONTINUED_THREAD;
+  if (!continued) return referenced;
+  const alreadyContinued =
+    referenced === CONTINUED_THREAD || referenced.startsWith(CONTINUED_PREFIX);
+  return alreadyContinued ? referenced : `${CONTINUED_PREFIX}${referenced}`;
+}
+
+export function readableTitle(title: string, titles?: ThreadTitles): string {
+  return readableTitleAt(title, titles, 0);
+}
+
+function titleIndex(threads: readonly InboxThread[]): ThreadTitles {
+  return new Map(threads.map((thread) => [thread.id, thread.title]));
+}
+
+export function titleResolver(
+  threads: readonly InboxThread[],
+): (title: string) => string {
+  const titles = titleIndex(threads);
+  return (title) => readableTitle(title, titles);
+}
+
+export function readableThread(
+  thread: InboxThread,
+  titles?: ThreadTitles,
+): InboxThread {
+  const title = readableTitle(thread.title, titles);
   return title === thread.title ? thread : { ...thread, title };
 }
 
 export function indexThreads(threads: readonly InboxThread[]): ThreadIndex {
-  return new Map(threads.map((thread) => [thread.id, readableThread(thread)]));
+  const titles = titleIndex(threads);
+  return new Map(
+    threads.map((thread) => [thread.id, readableThread(thread, titles)]),
+  );
 }
 
 function indexChildren(threads: readonly InboxThread[]): ChildIndex {
   const index = new Map<string, InboxThread[]>();
+  const titles = titleIndex(threads);
   for (const source of threads) {
-    const thread = readableThread(source);
+    const thread = readableThread(source, titles);
     const parentId = thread.parentThreadId;
     if (parentId === null) continue;
     const siblings = index.get(parentId);
@@ -140,8 +204,9 @@ export function threadName(index: ThreadIndex, threadId: string): string {
 export function threadNameIndex(
   threads: readonly InboxThread[],
 ): ReadonlyMap<string, string> {
+  const titles = titleIndex(threads);
   return new Map(
-    threads.map((thread) => [thread.id, readableTitle(thread.title)]),
+    threads.map((thread) => [thread.id, readableTitle(thread.title, titles)]),
   );
 }
 
@@ -280,9 +345,10 @@ export function shelvedGroups(
   threads: readonly InboxThread[],
   items: readonly InboxItem[],
 ): ShelvedGroup[] {
+  const titles = titleIndex(threads);
   return threads
     .filter((thread) => thread.shelved)
-    .map(readableThread)
+    .map((thread) => readableThread(thread, titles))
     .sort((left, right) => left.title.localeCompare(right.title))
     .map((thread) => ({
       thread,
@@ -295,6 +361,7 @@ export function statusThreads(
   items: readonly InboxItem[],
 ): StatusGroup[] {
   const index = indexThreads(threads);
+  const titles = titleIndex(threads);
   const statusRows = indexItems(
     items.filter((item) => item.kind === "status"),
   );
@@ -305,7 +372,7 @@ export function statusThreads(
       if (source.shelved || status === null) return [];
       return [
         {
-          thread: index.get(source.id) ?? readableThread(source),
+          thread: index.get(source.id) ?? readableThread(source, titles),
           status,
           count: (waiting.get(source.id) ?? []).length,
         },
@@ -437,6 +504,7 @@ export function threadForest(
   items: readonly InboxItem[],
 ): SidebarThread[] {
   const index = indexThreads(threads);
+  const titles = titleIndex(threads);
   const children = indexChildren(threads);
   const byThread = indexItems(waitingItems(items));
   const build = (thread: InboxThread, seen: ReadonlySet<string>): SidebarThread => {
@@ -454,7 +522,7 @@ export function threadForest(
     };
   };
   return threads
-    .map(readableThread)
+    .map((thread) => readableThread(thread, titles))
     .filter(
       (thread) =>
         thread.parentThreadId === null || !index.has(thread.parentThreadId),
