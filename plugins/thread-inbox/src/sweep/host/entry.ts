@@ -1,5 +1,11 @@
 import { join } from "node:path";
-import type { CommandResult, FilingHostDeps } from "../../filing/host/entry.js";
+import {
+  COMMAND_UNRUNNABLE,
+  type CommandResult,
+  type FilingHostDeps,
+  runIn,
+  workspacePresence,
+} from "../../filing/host/entry.js";
 import {
   type GitCommit,
   type LandedSince,
@@ -71,10 +77,12 @@ async function currentBranch(
   deps: FilingHostDeps,
   root: string,
 ): Promise<string | null> {
-  const result = await deps.run(
-    ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-    { cwd: root },
-  );
+  const result = await runIn(deps, root, [
+    "git",
+    "rev-parse",
+    "--abbrev-ref",
+    "HEAD",
+  ]);
   if (result.code !== 0) return null;
   const branch = firstLine(result.stdout);
   return branch === "" || branch === "HEAD" ? null : branch;
@@ -84,10 +92,12 @@ async function defaultBranch(
   deps: FilingHostDeps,
   root: string,
 ): Promise<string | null> {
-  const result = await deps.run(
-    ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-    { cwd: root },
-  );
+  const result = await runIn(deps, root, [
+    "git",
+    "symbolic-ref",
+    "--short",
+    "refs/remotes/origin/HEAD",
+  ]);
   if (result.code !== 0) return null;
   const ref = firstLine(result.stdout);
   if (ref === "") return null;
@@ -99,9 +109,7 @@ async function mainRef(
   root: string,
 ): Promise<string | null> {
   for (const ref of ["refs/remotes/origin/main", "refs/heads/main"]) {
-    const result = await deps.run(["git", "rev-parse", "--verify", ref], {
-      cwd: root,
-    });
+    const result = await runIn(deps, root, ["git", "rev-parse", "--verify", ref]);
     if (result.code === 0) {
       return ref.startsWith("refs/remotes/origin/")
         ? ref.slice("refs/remotes/".length)
@@ -136,9 +144,18 @@ export function sweepHostHandlers(deps: FilingHostDeps) {
       input: WorkspaceStateInput,
     ): Promise<WorkspaceState> {
       const empty = emptyState(input.path);
-      const top = await deps.run(["git", "rev-parse", "--show-toplevel"], {
-        cwd: input.path,
-      });
+      const presence = await workspacePresence(deps, input.path);
+      if (presence.reason !== null) {
+        return { ...empty, problem: presence.reason };
+      }
+      const top = await runIn(deps, input.path, [
+        "git",
+        "rev-parse",
+        "--show-toplevel",
+      ]);
+      if (top.code === COMMAND_UNRUNNABLE) {
+        return { ...empty, problem: tailOf(top) };
+      }
       if (top.code !== 0) return empty;
       const root = firstLine(top.stdout);
       if (root === "") {
@@ -148,9 +165,7 @@ export function sweepHostHandlers(deps: FilingHostDeps) {
       const branch = await currentBranch(deps, root);
       const base = await defaultBranch(deps, root);
 
-      const status = await deps.run(["git", "status", "--porcelain"], {
-        cwd: root,
-      });
+      const status = await runIn(deps, root, ["git", "status", "--porcelain"]);
       if (status.code !== 0) {
         return {
           ...empty,
@@ -162,30 +177,25 @@ export function sweepHostHandlers(deps: FilingHostDeps) {
       }
       const uncommitted = nonEmptyLines(status.stdout);
 
-      const head = await deps.run(["git", "rev-parse", "--verify", "HEAD"], {
-        cwd: root,
-      });
+      const head = await runIn(deps, root, ["git", "rev-parse", "--verify", "HEAD"]);
       const hasHead = head.code === 0;
 
       const diff = hasHead
-        ? await deps.run(["git", "diff", "HEAD"], { cwd: root })
+        ? await runIn(deps, root, ["git", "diff", "HEAD"])
         : { code: 0, stdout: "", stderr: "" };
       const uncommittedDiff =
         diff.code === 0 ? diff.stdout.slice(0, MAX_DIFF_CHARS) : "";
 
       const log = hasHead
-        ? await deps.run(
-            [
-              "git",
-              "log",
-              `--max-count=${String(MAX_COMMITS)}`,
-              COMMIT_FORMAT,
-              "HEAD",
-              "--not",
-              "--remotes",
-            ],
-            { cwd: root },
-          )
+        ? await runIn(deps, root, [
+            "git",
+            "log",
+            `--max-count=${String(MAX_COMMITS)}`,
+            COMMIT_FORMAT,
+            "HEAD",
+            "--not",
+            "--remotes",
+          ])
         : { code: 0, stdout: "", stderr: "" };
       const unpushed =
         log.code === 0
@@ -209,9 +219,18 @@ export function sweepHostHandlers(deps: FilingHostDeps) {
     },
 
     async landedSince(input: LandedSinceInput): Promise<LandedSince> {
-      const top = await deps.run(["git", "rev-parse", "--show-toplevel"], {
-        cwd: input.path,
-      });
+      const presence = await workspacePresence(deps, input.path);
+      if (presence.reason !== null) {
+        return { commits: [], paths: [], problem: presence.reason };
+      }
+      const top = await runIn(deps, input.path, [
+        "git",
+        "rev-parse",
+        "--show-toplevel",
+      ]);
+      if (top.code === COMMAND_UNRUNNABLE) {
+        return { commits: [], paths: [], problem: tailOf(top) };
+      }
       if (top.code !== 0) {
         return { commits: [], paths: [], problem: null };
       }
@@ -233,18 +252,15 @@ export function sweepHostHandlers(deps: FilingHostDeps) {
         };
       }
 
-      const log = await deps.run(
-        [
-          "git",
-          "log",
-          ref,
-          `--since=${input.since}`,
-          `--max-count=${String(MAX_COMMITS)}`,
-          COMMIT_FORMAT,
-          "--name-only",
-        ],
-        { cwd: root },
-      );
+      const log = await runIn(deps, root, [
+        "git",
+        "log",
+        ref,
+        `--since=${input.since}`,
+        `--max-count=${String(MAX_COMMITS)}`,
+        COMMIT_FORMAT,
+        "--name-only",
+      ]);
       const probes = await Promise.all(
         input.probePaths.map(async (probe) => {
           const safe = safeProbe(probe);
