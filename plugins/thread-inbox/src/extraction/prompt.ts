@@ -124,6 +124,10 @@ Shelved is a state of a thread, not a kind. The changelog is not a kind.
   the full item, and the Inbox records a reopen for it.
 - A different or narrower ask is a new item and is returned without an id.
   Never dress a settled item up as new work.
+- A question card the user dismissed or answered is settled as well. It never
+  comes back through you: returning its id reopens nothing. If the reply
+  genuinely asks that question again in its own words, return it as a new item
+  without an id.
 
 ## Fields
 
