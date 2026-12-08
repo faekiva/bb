@@ -70,6 +70,7 @@ const hosts: { harness: { lifecycle: { dispose(): Promise<void> } } }[] = [];
 
 async function load(options: HostOptions = {}): Promise<HostFixture> {
   const inspect = {
+    workspace: { present: true, reason: null },
     repo: {
       root: "/repo",
       forge: "forgejo",

@@ -18,6 +18,7 @@ interface FakeOptions {
   contents?: Record<string, string>;
   results?: Record<string, CommandResult>;
   fetch?: typeof fetch;
+  swept?: readonly string[];
 }
 
 interface Recorded {
@@ -29,9 +30,10 @@ function fakeDeps(options: FakeOptions = {}) {
   const calls: Recorded[] = [];
   const contents = options.contents ?? {};
   const results = options.results ?? {};
+  const swept = options.swept ?? [];
   const fs: FilingFs = {
-    exists: async () => false,
-    isDirectory: async () => false,
+    exists: async (path) => !swept.includes(path),
+    isDirectory: async (path) => !swept.includes(path),
     readdir: async (path) => {
       throw new Error(`no such directory ${path}`);
     },
@@ -512,6 +514,51 @@ describe("given a branch or remote that cannot be used safely", () => {
     });
 
     expect(output.results[0].problem).toContain("not a git repository");
+  });
+
+  it("then a swept worktree reads as gone and the other targets still come back", async () => {
+    const { harness } = entryFor({
+      results: forgejoRepo(),
+      swept: ["/repo/gone"],
+      contents: {
+        [CREDENTIALS]: `https://kiva:${TOKEN}@mira.example.test\n`,
+      },
+      fetch: forgejoFetch(
+        {
+          [PULLS]: () =>
+            json([
+              pull({ head: { ref: "bb/entei", sha: "abc123" } }),
+              pull({
+                number: 13,
+                html_url: "https://mira.example.test/p/13",
+                head: { ref: "bb/other", sha: "def" },
+              }),
+            ]),
+          "/commits/": () => json({ state: "success", statuses: [] }),
+          "/reviews": () => json([]),
+        },
+        [],
+      ),
+    });
+
+    const output = await harness.experimental_call("observePullRequests", {
+      targets: [
+        { path: "/repo/gone", branch: "bb/swept" },
+        { path: "/repo/a", branch: "bb/entei" },
+        { path: "/repo/b", branch: "bb/other" },
+      ],
+    });
+
+    expect(output.results).toHaveLength(3);
+    expect(output.results[0]).toMatchObject({
+      pr: null,
+      problem: "its worktree at /repo/gone no longer exists",
+    });
+    expect(output.results.slice(1).map((result) => result.pr?.number)).toEqual([
+      12, 13,
+    ]);
+    expect(output.results[1]?.problem).toBeNull();
+    expect(output.results[2]?.problem).toBeNull();
   });
 });
 

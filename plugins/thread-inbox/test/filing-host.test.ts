@@ -65,6 +65,8 @@ function fakeDeps(options: FakeDepsOptions = {}) {
 
 const REPO_AND_PLANS: FakeDepsOptions = {
   dirs: [
+    "/repo",
+    "/repo/plugins/thread-inbox",
     PLANS,
     PLANS + "/thread-triage",
     PLANS + "/thread-triage/nodes",
@@ -123,6 +125,7 @@ describe("given a workspace whose store answers", () => {
         root: "/repo",
         plans: [{ slug: "thread-triage", nodes: ["TT1", "TT2"] }],
       },
+      workspace: { present: true, reason: null },
       store: { state: "reachable", reason: null },
     });
   });
@@ -207,6 +210,7 @@ describe("given a workspace where the store says it is unreachable", () => {
 
   it("then a workspace with no checkout is unknown, never a forge fallback, and names the setting", async () => {
     const { harness } = entryFor({
+      dirs: ["/code/bb"],
       results: {
         "git rev-parse --show-toplevel": {
           code: 0,
@@ -235,7 +239,7 @@ describe("given a workspace where the store says it is unreachable", () => {
 
   it("then a checkout is never guessed at from a parent that only has plans", async () => {
     const { harness, calls } = entryFor({
-      dirs: ["/code/.agents/plans"],
+      dirs: ["/code/bb", "/code/.agents/plans"],
       results: {
         "git rev-parse --show-toplevel": {
           code: 0,
@@ -680,5 +684,42 @@ describe("given a Find filed as a Forgejo issue", () => {
         body: "B",
       }),
     ).rejects.toThrow(/cannot read .*\.git-credentials/u);
+  });
+});
+
+describe("given an environment still recorded ready whose worktree was swept", () => {
+  it("then the inspection names the missing checkout instead of spawning git in it", async () => {
+    const { harness, calls } = entryFor({
+      dirs: [],
+      files: [],
+      results: {
+        "git rev-parse --show-toplevel": {
+          code: 0,
+          stdout: "/repo\n",
+          stderr: "",
+        },
+      },
+    });
+
+    expect(
+      await harness.experimental_call("inspect", {
+        path: "/home/kiva/code/monorepo.tyrogue-scaffold",
+        substrateDir: null,
+      }),
+    ).toEqual({
+      workspace: {
+        present: false,
+        reason:
+          "its worktree at /home/kiva/code/monorepo.tyrogue-scaffold no longer exists",
+      },
+      repo: null,
+      substrate: null,
+      store: {
+        state: "unknown",
+        reason:
+          "no workflow-substrate checkout was found from /home/kiva/code/monorepo.tyrogue-scaffold; set the Workflow-substrate checkout setting",
+      },
+    });
+    expect(calls.filter((call) => call.argv[0] === "git")).toEqual([]);
   });
 });
