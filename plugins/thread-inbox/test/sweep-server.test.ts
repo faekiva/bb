@@ -1,5 +1,6 @@
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PickerSpec } from "./picker-fixtures.js";
 import {
   disposeHosts,
   heldReply,
@@ -343,6 +344,122 @@ describe("given an item that has been open more than a day", () => {
     });
     expect(stillOpen.map((item) => item.id)).toContain(offerId);
     expect(closed.map((item) => item.id)).not.toContain(offerId);
+  });
+});
+
+describe("given a question picker whose Ask has been waiting more than a day", () => {
+  const picker: PickerSpec = {
+    interactionId: "pint_old",
+    title: "Database",
+    questions: [
+      {
+        prompt: "Which database should the migration target?",
+        shortLabel: "Database",
+        options: [
+          {
+            value: "q0o0",
+            label: "Shared Postgres (Recommended)",
+            description: "Use the one this project already runs.",
+          },
+          { value: "q0o1", label: "Local SQLite" },
+        ],
+      },
+    ],
+  };
+
+  it("then the check neither judges it nor archives the thread, and the user's answer still closes it", async () => {
+    const stalePrompts: string[] = [];
+    let pickerId = "";
+    const fixture = await load(
+      [
+        {
+          id: "thr-picker",
+          title: "Migrate the store",
+          environmentId: "env-picker",
+          workspace: { path: "/repo/picker", branch: "bb/picker" },
+          pickers: [picker],
+        },
+      ],
+      (prompt) => {
+        if (prompt.includes("## Items that have been open more than a day")) {
+          stalePrompts.push(prompt);
+          return staleReply([
+            {
+              id: pickerId,
+              how: "moot",
+              evidence: "The database choice landed on main.",
+              source: "commit abc1234",
+            },
+          ]);
+        }
+        return "{}";
+      },
+    );
+
+    vi.setSystemTime(new Date(at(-2)));
+    const pickerRow = await fixture.store.createItem({
+      threadId: "thr-picker",
+      kind: "ask",
+      text: "Database",
+      blocking: true,
+      detail: "Which database should the migration target?",
+      picker: { interactionId: picker.interactionId, questionId: "q0" },
+      answers: [
+        {
+          label: "Shared Postgres (Recommended)",
+          text: "Shared Postgres",
+          route: "thread",
+        },
+        { label: "Local SQLite", text: "Local SQLite", route: "thread" },
+      ],
+    });
+    pickerId = pickerRow.id;
+    vi.setSystemTime(new Date(START));
+
+    await fixture.runSweep();
+
+    const open = await fixture.items({ threadId: "thr-picker" });
+    expect(open.map((item) => item.id)).toContain(pickerRow.id);
+    expect(open[0]?.status).toBe("open");
+    expect(stalePrompts).toEqual([]);
+    expect(fixture.archived).not.toContain("thr-picker");
+    expect(await fixture.events()).not.toContainEqual(
+      expect.objectContaining({ kind: "item-closed" }),
+    );
+    const state = await fixture.sweepState();
+    expect(state.held).toContainEqual(
+      expect.objectContaining({ threadId: "thr-picker", code: "open-items" }),
+    );
+
+    fixture.settlePicker("thr-picker", {
+      ...picker,
+      status: "resolved",
+      answer: "Local SQLite",
+    });
+    await fixture.harness.behavior.emitThreadEvent("thread.active", {
+      thread: makeThreadResponse({ id: "thr-picker", title: "Migrate the store" }),
+    });
+
+    const closed = await fixture.items({
+      threadId: "thr-picker",
+      status: "closed",
+    });
+    expect(closed).toEqual([
+      expect.objectContaining({
+        id: pickerRow.id,
+        closure: expect.objectContaining({
+          how: "answered",
+          evidence: "answered in the thread: Local SQLite",
+        }),
+      }),
+    ]);
+    expect(await fixture.events()).toContainEqual(
+      expect.objectContaining({
+        kind: "item-closed",
+        itemId: pickerRow.id,
+        reason: "answered in the thread: Local SQLite",
+      }),
+    );
   });
 });
 

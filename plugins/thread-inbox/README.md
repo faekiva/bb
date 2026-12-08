@@ -25,7 +25,7 @@ next.
 | `src/extraction/extract.ts`     | One idle: reply plus open items in, new items and closures out, unmentioned items carried over.                                                                                                                                                                                        |
 | `src/extraction/prompt.ts`      | The single prompt, where the six kinds, the closing rules and the blocking rule are stated once.                                                                                                                                                                                       |
 | `src/extraction/schema.ts`      | The lenient per-entry parse of the model's JSON; a kind outside the six is dropped and counted.                                                                                                                                                                                        |
-| `src/lifecycle/idle.ts`         | The `thread.idle` handler: guards (visible, not ours, not archived, non-empty reply) and per-thread serialization.                                                                                                                                                                     |
+| `src/lifecycle/idle.ts`         | The `thread.idle` handler: guards (visible, not ours, not archived), the picker sync that runs with or without a reply, extraction when there is one, and per-thread serialization.                                                                                                    |
 | `src/lifecycle/archive.ts`      | `thread.archived` closes every open item with `thread archived`; `thread.unarchived` reopens exactly those.                                                                                                                                                                            |
 | `src/lifecycle/backfill.ts`     | The first-run backfill: every open thread's latest reply, bounded concurrency, one failure does not stop the rest.                                                                                                                                                                     |
 | `src/verification/claim.ts`     | What counts as a claim worth checking (an open item with a `premise`) and the key a settled check is remembered by.                                                                                                                                                                    |
@@ -35,6 +35,10 @@ next.
 | `src/verification/verify.ts`    | The claim lifecycle: spinner (`verifying`), then a verified check with its evidence, or a dismissal with the check in the changelog; exactly one verifier per claim and bounded retries. It flushes held pushes before each pass and delivers one as soon as a claim settles verified. |
 | `src/notifications/push.ts`     | The bb SDK boundary: `plugins.callRpc` into the `push-notifications` plugin's `notifications.send`, with the delivery shape validated.                                                                                                                                                 |
 | `src/notifications/text.ts`     | The push copy: `Blocked: <thread>` / `Your task: <thread>`, the body cut to the notification limits.                                                                                                                                                                                   |
+| `src/pending/picker.ts`         | The answer picker as data: which pending interaction is an `ask_question` card, its questions (prompt, short label, options, multi-select, free text) and how one question becomes an item's text, explanation and answers.                                                              |
+| `src/pending/source.ts`         | The bb SDK boundary: `threads.interactions.list` for a thread's live pickers and `threads.interactions.get` for one that has settled, both parsed and both answering "could not read" rather than "nothing there".                                                                       |
+| `src/pending/sync.ts`           | The reconciliation: live questions become blocking Asks keyed by interaction and question, an unchanged one is only touched, a settled one closes with its answer or its withdrawal reason, a closed one is never reopened, and every pass is serialized per thread.                     |
+| `src/notifications/announce.ts` | The one push path: `notifyBlockers` for the new blockers plus `notifyPending` for the ones resting on a claim, shared by the idle handler and the picker paths.                                                                                                                       |
 | `src/notifications/deliver.ts`  | Which blockers may push now: a blocker with no `premise` is sent at once, one resting on a claim is held and handed back to the caller.                                                                                                                                                |
 | `src/notifications/verified.ts` | The held push: `notifyPending` on the item, `isPushDue` (open, blocking, Ask or Your-task, verified, still holding its push), the per-item in-flight key, the deliver-and-mark, and the debt flush a later pass runs.                                                                  |
 | `host.ts`                       | The plugin's host entry: the machine-local half of filing a Find and of reading pull requests. Wiring only — `filingHostHandlers` / `prHostHandlers` in `src/filing/host/` and `src/prs/host/`, over the same `FilingHostDeps`.                                                        |
@@ -105,6 +109,10 @@ next.
 | `src/ui/*` (rest) | Presentation only: `item-row`, `thread-groups`, `changelog-list`, `kinds` labels and icons, `events` labels and relative times, `route` subPath parsing, `types` derived from the rpc contract. |
 | `test/store-contract.ts` | The shared contract suite; every backend runs it unchanged. |
 | `test/server.test.ts` | The whole plugin through the bb plugin test harness: idles, focus, archive, install backfill, the thread read, the realtime refresh, and the answer boundary (press, three-second window, Undo, fork, closed item) against the fake host's `threads.send` / `threads.fork`. |
+| `test/pickers.test.ts` | The picker parse on its own: the `ask_question` payload's questions, options and order, a provider `user_question`, the fallbacks for a missing short label, a multi-select question, the item it becomes (headline, explanation, answers with the recommended one first and a clean message), and every closure reason. |
+| `test/pickers-sync.test.ts` | The reconciliation on the in-memory store: one Ask per question with no reply at all, a second pass adding nothing, a changed question refreshed in place, the answer and the withdrawal closing it once, a closed picker never reopened, an unreadable picker changing nothing, and extraction neither rewriting nor restating a picker's Ask. |
+| `test/pickers-server.test.ts` | The same path through the whole plugin and its fake host: an idle with no reply, `interaction.pending`, exactly one push across an idle, the event and a restart, closure on answer and on dismissal, the periodic reconciliation, the startup pass, the silent install backfill, a shelved thread that is recorded but never pushed, no items for hidden workers or another plugin's card, and the answer press on the resulting Ask. |
+| `test/picker-fixtures.ts` | The `ask_question` and provider-question interactions the picker tests drive, shaped exactly as bb stores them. |
 | `test/answers.test.ts` | The answer queue on its own, with a manual clock: the window, Undo, replacement, a closed item, and Dispose. |
 | `test/app.test.tsx` | The frontend harness: the focus-reporting overlay (connection loss, unmount), the pane's six kind groups across threads, Shelved placement, the Changelog feed, a thread's subtree view, sidebar navigation, the answer row (recommended first, route labels and flips, free text, Explain, Undo), and a Find's `File it` button (the destination before the press, the exact press, the forge reason, a disabled Find with no destination, and a visible refusal). |
 | `test/inbox-data.test.ts` | The pure grouping: cross-thread kinds, subtree nesting, shelved partition, subtree counts, status line, verification labels. |
@@ -173,6 +181,67 @@ answer is delivered three seconds later, and `Undo` in that window calls
 `answer_undo` and leaves no message and no child behind. `answers_pending` is
 how a row knows to show the pending line, so the Undo survives a remount. The
 backend publishes `{ changed: "answers" }` on press, on undo and on delivery.
+
+## Answer pickers
+
+A thread that stops on an `ask_question` card is waiting on the user even when
+its reply says nothing, so the Inbox records the card itself rather than only
+what the reply said. The card is a bb pending interaction (`threads.
+interactions.list`), not a message, and it is read through the SDK — never
+scraped.
+
+- **One Ask per question.** The `ask_question` card (`origin.pluginId` is
+  `ask-user-question`) carries one to ten questions; each becomes its own Ask,
+  so a card with two questions is two rows with their own options rather than
+  one row with eight buttons. A provider's own `user_question` payload has the
+  same question shape and is read the same way. Every other interaction — an
+  approval, a provider extension card, another plugin's card — is ignored.
+- **The row is the headline, the question is the explanation.** The item's text
+  is the question's short label (the picker's title, then the prompt, as
+  fallbacks), so a cross-thread list stays scannable. The full prompt, every
+  option with its description and whether the card takes free text live in the
+  item's `detail`, which `Explain` already shows.
+- **Options are the answers, in the picker's order.** Each single-select option
+  becomes one suggested answer routed to the thread, exactly as the card
+  ordered them, so the recommended option — which the tool requires the agent
+  to put first and label `(Recommended)` — stays first and stays labelled.
+  Pressing one sends the option's label without the `(Recommended)` suffix.
+  A multi-select question offers no buttons, because one press sends one
+  message; its explanation says so and the free text carries the answer.
+- **Free text and Explain come from the existing composer.** A picker's Ask is
+  an ordinary Ask: the free-text reply, its route flip, Explain and the
+  three-second Undo are the same ones every other item has. Nothing about
+  answering a picker bypasses them, and nothing sends without a press.
+- **Identity is the interaction and the question.** The item stores
+  `picker: { interactionId, questionId }`, so a repeated idle, a second
+  `interaction.pending`, a restart and the periodic pass all find the same item
+  instead of adding another. A changed question text or option list is
+  rewritten in place.
+- **It closes itself, once.** A question that is no longer live is read back
+  with `threads.interactions.get`: `resolved` closes the Ask as `answered` with
+  the answer it recorded, and `interrupted` closes it as `moot` with the plain
+  reason (`the question was dismissed without an answer`, `the question expired
+  before it was answered`, …). A picker the plugin cannot read leaves its Ask
+  open and logs it — absence is never read as an answer. A closed Ask is never
+  reopened, however long a stale list keeps reporting the question.
+- **When it runs.** `interaction.pending` records a card the moment bb commits
+  it, `thread.idle` reconciles the thread (with or without a reply),
+  `thread.active` and the 5-minute `picker-reconcile` schedule close what has
+  settled while nothing else happened, a startup service discovers the cards
+  already waiting across the open threads, and the install backfill records
+  them too. Every path is serialized per thread, so an event and an idle
+  arriving together still produce one item.
+- **It pushes like any other blocker.** A newly recorded question is a blocking
+  Ask with no premise, so it takes the normal exactly-once path: the push is
+  sent when the item is created, and never again for the same item. The startup
+  pass and the install backfill record silently, as the backfill always has,
+  and a shelved thread is recorded without a push.
+- **Hidden workers are never recorded.** A card on a thread this plugin started
+  or on any hidden thread is skipped before the interaction is read.
+- **Extraction leaves the picker's Ask alone.** Picker items are listed in the
+  extraction prompt with `waitingPicker: true` and a rule to leave them there,
+  the model can neither rewrite nor close one, and an entry that restates a
+  picker's question is dropped instead of becoming a duplicate Ask.
 
 ## Premise verification
 
@@ -383,6 +452,12 @@ plugin that acts without a press, and it acts on two things only: it closes
 what the world already resolved, and it archives a thread that provably
 finished. Everything else is put in front of the user as a button.
 
+- **A picker's Ask is never stale work.** It is not a stale candidate, so the
+  judge is never asked about it, and the closure path refuses one that somehow
+  reaches it — the live interaction reconciler owns when a picker closes. A row
+  that is waiting on the user can therefore never be closed by age or by a
+  citation, and it keeps its thread held until the answer or the withdrawal
+  arrives.
 - **Stale items close with their evidence, and only evidence it was given.** An
   item open more than a day is judged against what the machine and bb actually
   know: main's commits since it opened (with the paths they touched), a later
@@ -466,6 +541,16 @@ finished. Everything else is put in front of the user as a button.
   verifier that settles it, and only on `verified`. The hold is on the item
   (`notifyPending`), and one per-item in-flight key makes a second overlapping
   pass skip a delivery already underway instead of sending it twice.
+- **A picker is read, never scraped.** Pending `ask_question` cards come from
+  `threads.interactions.list` and settle through `threads.interactions.get`; no
+  provider file, database row or private route is involved, so a provider that
+  writes nothing the SDK can read simply produces no item.
+- **A picker's Ask belongs to the picker.** Only `src/pending/sync.ts` creates,
+  rewrites and closes a picker item; extraction may not, the daily sweep never
+  judges one (it is not a stale candidate, and `staleRefusal` refuses it again in
+  the closure path), and a closed one is never reopened. A live picker therefore
+  keeps its thread held however old the row gets, and only the user's answer or
+  the card's withdrawal ends it.
 - **Nothing is sent on a press.** `answer_send` schedules and returns; the SDK
   call, and the `answer-sent` / `child-started` event, happen at the end of the
   three-second window. Undo before then means the delivery never runs, so the

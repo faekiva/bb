@@ -89,6 +89,28 @@ export function storeContract(
         expect(await store.getItem("no-such-item")).toBeUndefined();
       });
 
+      it("then a picker's identity survives the round trip, created and patched", async () => {
+        const picker = { interactionId: "pint_1", questionId: "q0" };
+        const created = await store.createItem({
+          threadId: "thr-1",
+          kind: "ask",
+          text: "Database",
+          blocking: true,
+          picker,
+        });
+
+        expect(created.picker).toEqual(picker);
+        expect((await store.getItem(created.id))?.picker).toEqual(picker);
+
+        const patched = await store.updateItem(created.id, {
+          picker: { ...picker, questionId: "q1" },
+        });
+        expect(patched.picker?.questionId).toBe("q1");
+        expect((await store.getItem(created.id))?.picker?.questionId).toBe(
+          "q1",
+        );
+      });
+
       it("then a pull request reference survives the round trip, created and patched", async () => {
         const pullRequest = {
           forge: "forgejo" as const,
