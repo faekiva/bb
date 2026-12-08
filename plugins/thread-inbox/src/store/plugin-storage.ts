@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
+  applyItemPatch,
   type ChangelogEvent,
   type ChangelogQuery,
   changelogEventSchema,
@@ -320,11 +321,7 @@ export function createPluginStorageStore(
     async updateItem(id: string, patch: ItemPatch): Promise<Item> {
       const parsed = itemPatchSchema.parse(patch);
       const current = requireItem(id);
-      const updated = itemSchema.parse({
-        ...current,
-        ...parsed,
-        updatedAt: now().toISOString(),
-      });
+      const updated = applyItemPatch(current, parsed, now().toISOString());
       db.prepare(UPDATE_ITEM).run(...itemParams(updated).slice(1), id);
       return updated;
     },
