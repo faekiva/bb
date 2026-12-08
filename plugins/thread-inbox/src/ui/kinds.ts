@@ -9,6 +9,14 @@ export const KIND_ORDER = [
   "pr",
 ] as const satisfies readonly ItemKind[];
 
+export const INBOX_KIND_ORDER = [
+  "ask",
+  "offer",
+  "your-task",
+  "find",
+  "pr",
+] as const satisfies readonly ItemKind[];
+
 export const KIND_LABELS = {
   ask: "Asks",
   offer: "Offers",
@@ -35,3 +43,12 @@ export const KIND_ICONS = {
   status: "Info",
   pr: "GitPullRequest",
 } as const satisfies Record<ItemKind, string>;
+
+export function isAnswerableKind(kind: ItemKind): boolean {
+  return (
+    kind === "ask" ||
+    kind === "offer" ||
+    kind === "your-task" ||
+    kind === "find"
+  );
+}
