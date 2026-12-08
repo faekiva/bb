@@ -934,6 +934,37 @@ describe("given a reply that reports a problem with the world", () => {
     expect(find?.status).toBe("open");
   });
 
+  it("then a restart's recovery service leaves a check that may still be running alone", async () => {
+    const host = await load({ verifierReplies: [] });
+    const item = await host.store.createItem({
+      threadId: "thr-1",
+      kind: "find",
+      text: "The staging health URL returns 503.",
+      premise: "the staging health URL is broken",
+    });
+    await host.store.updateItem(item.id, { verification: "verifying" });
+
+    expect(
+      host.harness.registrations.services.map((service) => service.name),
+    ).toContain("verification-recovery");
+    expect(
+      host.harness.registrations.schedules.find(
+        (schedule) => schedule.name === "verification-recovery",
+      )?.cron,
+    ).toBe("*/10 * * * *");
+
+    await host.harness.behavior.runService("verification-recovery").done;
+    await host.harness.behavior.runSchedule("verification-recovery");
+
+    const kept = await host.store.getItem(item.id);
+    expect(kept).toMatchObject({
+      status: "open",
+      verification: "verifying",
+    });
+    expect(kept?.verificationEvidence).toBeUndefined();
+    expect(verifierSpawns(host.harness)).toEqual([]);
+  });
+
   it("then a restart finishes a claim a previous process left verifying", async () => {
     const host = await load({
       verifierReplies: [verdictJson("verified", "503 confirmed after restart.")],
