@@ -1,6 +1,7 @@
 import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
 import { errorMessage } from "../../errors.js";
 import {
+  checkedRunner,
   type FilingHostDeps,
   forgejoToken,
   inspectRepo,
@@ -99,13 +100,14 @@ async function observeGroup(
     fetch: deps.fetch,
     token: (host: string) => forgejoToken(deps, host),
   };
+  const githubDeps = { run: checkedRunner(deps) };
 
   if (byBranch.length > 0) {
     const branches = [...new Set(byBranch.map((entry) => entry.target.branch))];
     const found =
       group.repo.forge === "github"
         ? await observeGithubPullRequests(
-            { run: deps.run },
+            githubDeps,
             group.repo,
             group.cwd,
             branches,
@@ -123,7 +125,7 @@ async function observeGroup(
       observations[entry.position] =
         group.repo.forge === "github"
           ? await observeGithubPullRequestByNumber(
-              { run: deps.run },
+              githubDeps,
               group.repo,
               group.cwd,
               number,
