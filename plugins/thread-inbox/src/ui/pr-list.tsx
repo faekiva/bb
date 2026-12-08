@@ -1,9 +1,9 @@
 import { EmptyState } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icon";
-import { useCallback, useState } from "react";
 import { FORGE_LABELS } from "../filing/types.js";
 import { PR_PHASE_LABELS } from "../prs/types.js";
-import type { PrAction, PrEntry, PrPhase } from "./types.js";
+import { PrActions } from "./pr-actions.js";
+import type { PrAction, PrActionOutput, PrEntry, PrPhase } from "./types.js";
 import { usePrs } from "./use-prs.js";
 
 const PHASE_ORDER = ["blocked", "ready", "waiting"] as const;
@@ -118,40 +118,12 @@ export function PrsList({ threadNames, onOpenThreadInbox }: PrsListProps) {
 interface PrRowProps {
   entry: PrEntry;
   thread: string | undefined;
-  press: (itemId: string, action: PrAction) => Promise<unknown>;
+  press: (itemId: string, action: PrAction) => Promise<PrActionOutput>;
   onOpenThreadInbox: (threadId: string) => void;
 }
 
 function PrRow({ entry, thread, press, onOpenThreadInbox }: PrRowProps) {
-  const [busy, setBusy] = useState<PrAction | null>(null);
-  const [started, setStarted] = useState<string | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
   const { pullRequest } = entry;
-
-  const act = useCallback(
-    (action: PrAction) => {
-      setBusy(action);
-      setFailure(null);
-      void press(entry.itemId, action).then(
-        (result) => {
-          setBusy(null);
-          const child = (result as { childThreadId?: unknown }).childThreadId;
-          setStarted(
-            typeof child === "string"
-              ? `Started child thread ${child}`
-              : "Started a child thread",
-          );
-        },
-        (error: unknown) => {
-          setBusy(null);
-          setFailure(
-            error instanceof Error ? error.message : String(error),
-          );
-        },
-      );
-    },
-    [entry.itemId, press],
-  );
 
   return (
     <li
@@ -198,33 +170,9 @@ function PrRow({ entry, thread, press, onOpenThreadInbox }: PrRowProps) {
               <li key={reason}>{reason}</li>
             ))}
           </ul>
-          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            {entry.actions.map((action) => (
-              <button
-                key={action.action}
-                type="button"
-                data-pr-action={action.action}
-                title={action.hint}
-                disabled={!action.enabled || busy !== null}
-                onClick={() => {
-                  act(action.action);
-                }}
-                className="inline-flex items-center gap-1 rounded-md border border-border-hairline px-2 py-1 text-xs text-foreground transition-colors hover:bg-state-hover focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60"
-              >
-                {busy === action.action ? "Starting…" : action.label}
-              </button>
-            ))}
+          <div className="mt-2">
+            <PrActions entry={entry} press={press} />
           </div>
-          {started === null ? null : (
-            <p role="status" data-pr-started className="mt-1 text-2xs text-muted-foreground">
-              {started}
-            </p>
-          )}
-          {failure === null ? null : (
-            <p role="alert" data-pr-failure className="mt-1 text-2xs text-destructive">
-              {failure}
-            </p>
-          )}
         </div>
       </div>
     </li>
