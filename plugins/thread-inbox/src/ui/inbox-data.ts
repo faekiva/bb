@@ -66,6 +66,12 @@ const NOT_CHECKED: VerificationBadge = {
   note: "No check has completed on this claim yet, or the check could not tell — that is not a finding that it is false.",
 };
 
+const UNSETTLED: VerificationBadge = {
+  label: "Check did not settle",
+  icon: "Clock",
+  note: "The check ran but did not settle — that is not a finding that the claim is false. Its record is on the row.",
+};
+
 const VERIFICATION_BADGES: Record<string, VerificationBadge> = {
   unverified: NOT_CHECKED,
   verifying: {
@@ -415,6 +421,23 @@ export function verificationBadge(item: InboxItem): VerificationBadge | null {
   if (item.verification === "unverified" && item.premise === undefined) {
     return null;
   }
+  if (item.verification === "unverified" && verificationEvidence(item) !== null) {
+    return UNSETTLED;
+  }
   const state: VerificationState = item.verification;
   return VERIFICATION_BADGES[state] ?? NOT_CHECKED;
+}
+
+export function verificationEvidence(item: InboxItem): string | null {
+  const text = (item.verificationEvidence ?? "").trim();
+  return text === "" ? null : text;
+}
+
+export function verificationEvidenceLabel(
+  state: VerificationState,
+): string | null {
+  if (state === "unverified") return "The check did not settle:";
+  if (state === "verifying") return "The check so far:";
+  if (state === "refuted") return "What the check found:";
+  return null;
 }
