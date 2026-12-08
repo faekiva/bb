@@ -7,6 +7,7 @@ import {
   type OpenDescendant,
 } from "./assess.js";
 import type { SweepFactsSource, WorkspaceReader } from "./facts.js";
+import type { WorkspaceState } from "./host-contract.js";
 import type { HeldReasonWriter } from "./held.js";
 import type { HeldPromptThread } from "./prompts.js";
 import { dueResurfacings, type ShelfState } from "./shelf.js";
@@ -48,8 +49,57 @@ export interface SweepReport {
   resurfaced: ShelfResurfacing[];
 }
 
+export interface AssessDeps {
+  live: Pick<LiveThreads, "interactions" | "lastReply">;
+  workspace: Pick<WorkspaceReader, "state">;
+}
+
+export type Assessment =
+  | { kind: "held"; hold: Hold; content: boolean }
+  | {
+      kind: "free";
+      workspace: WorkspaceState | null;
+      lastReply: string | null;
+      interactions: number;
+    };
+
+export async function assessThread(
+  deps: AssessDeps,
+  thread: SweepThread,
+  openItems: readonly Item[],
+  openDescendants: readonly SweepThread[],
+): Promise<Assessment> {
+  const openDescendantItems: OpenDescendant[] = openDescendants.map(
+    (child) => ({ threadId: child.id, title: child.title }),
+  );
+  const staticHold = holdOfThread({
+    thread,
+    openItems,
+    openDescendants: openDescendantItems,
+  });
+  if (staticHold !== null && staticHold.code !== "not-extracted") {
+    return {
+      kind: "held",
+      hold: staticHold,
+      content: staticHold.code === "open-descendants",
+    };
+  }
+  const interactions = await deps.live.interactions(thread.id);
+  const workspace = await deps.workspace.state(thread.id);
+  const lastReply = await deps.live.lastReply(thread.id);
+  const contentHold = holdOfContent({ workspace, lastReply, interactions });
+  if (contentHold !== null) {
+    return { kind: "held", hold: contentHold, content: true };
+  }
+  if (staticHold !== null) {
+    return { kind: "held", hold: staticHold, content: false };
+  }
+  return { kind: "free", workspace, lastReply, interactions };
+}
+
 export interface Sweep {
   run(): Promise<SweepReport>;
+  refreshHeld(threadIds: readonly string[]): Promise<HeldThread[]>;
 }
 
 function groupByThread(
@@ -139,35 +189,18 @@ export function createSweep(deps: SweepDeps): Sweep {
           (child) => !archived.has(child.id),
         );
 
-        const staticHold = holdOfThread({
+        const assessment = await assessThread(
+          { live: deps.live, workspace: deps.workspace },
           thread,
-          openItems: own,
-          openDescendants: openDescendants.map((child) => ({
-            threadId: child.id,
-            title: child.title,
-          })),
-        });
-        if (staticHold !== null) {
-          holds.set(thread.id, staticHold);
-          if (staticHold.code === "open-descendants") {
-            contentHolds.add(thread.id);
-          }
+          own,
+          openDescendants,
+        );
+        if (assessment.kind === "held") {
+          holds.set(thread.id, assessment.hold);
+          if (assessment.content) contentHolds.add(thread.id);
           continue;
         }
-
-        const interactions = await deps.live.interactions(thread.id);
-        const workspace = await deps.workspace.state(thread.id);
-        const lastReply = await deps.live.lastReply(thread.id);
-        const contentHold = holdOfContent({
-          workspace,
-          lastReply,
-          interactions,
-        });
-        if (contentHold !== null) {
-          holds.set(thread.id, contentHold);
-          contentHolds.add(thread.id);
-          continue;
-        }
+        const { workspace, lastReply, interactions } = assessment;
 
         const liveThread = await deps.live.get(thread.id);
         if (liveThread === null) continue;
@@ -244,6 +277,50 @@ export function createSweep(deps: SweepDeps): Sweep {
         held,
         resurfaced: due.resurfacing,
       };
+    },
+
+    async refreshHeld(threadIds) {
+      const state = await deps.shelf.read();
+      const wanted = new Set(threadIds);
+      if (!state.held.some((entry) => wanted.has(entry.threadId))) {
+        return state.held;
+      }
+      const at = now();
+      const open = await deps.live.listOpen();
+      const byId = new Map(open.map((thread) => [thread.id, thread]));
+      const items = groupByThread(
+        await deps.store.listItems({ status: "open" }),
+      );
+      const shelved = await deps.shelf.shelved(
+        new Map(open.map((thread) => [thread.id, thread.title])),
+      );
+      const held: HeldThread[] = [];
+      for (const entry of state.held) {
+        if (!wanted.has(entry.threadId)) {
+          held.push(entry);
+          continue;
+        }
+        const thread = byId.get(entry.threadId);
+        if (thread === undefined || shelved.has(thread.id)) continue;
+        const assessment = await assessThread(
+          { live: deps.live, workspace: deps.workspace },
+          thread,
+          items.get(thread.id) ?? [],
+          subtreeOf(thread.id, open),
+        );
+        if (assessment.kind === "free") continue;
+        held.push({
+          threadId: thread.id,
+          title: thread.title,
+          code: assessment.hold.code,
+          detail: assessment.hold.detail,
+          reason: plainHoldReason(assessment.hold),
+          at: at.toISOString(),
+        });
+      }
+      await deps.shelf.write({ ...state, held });
+      deps.changed?.();
+      return held;
     },
   };
 }
