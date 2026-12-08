@@ -116,6 +116,7 @@ function createBench(options: BenchOptions = {}): Bench {
   const starts = { count: 0, pendingAtStart: [] as string[] };
 
   const threads: VerifierThreads = {
+    timeoutMs: 600_000,
     async check(request) {
       requests.push(request);
       await hooks.onCheck?.();

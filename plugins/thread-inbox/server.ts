@@ -451,6 +451,26 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
+  const recoverStalledVerifications = async (): Promise<void> => {
+    try {
+      await verification.recoverStalled();
+    } catch (error: unknown) {
+      bb.log.warn(
+        `thread-inbox could not settle checks a previous run left behind: ${errorMessage(error)}`,
+      );
+    }
+  };
+
+  bb.background.service("verification-recovery", {
+    async start() {
+      await recoverStalledVerifications();
+    },
+  });
+
+  bb.background.schedule("verification-recovery", "*/10 * * * *", () =>
+    recoverStalledVerifications(),
+  );
+
   bb.background.service("pull-requests", {
     async start() {
       try {
