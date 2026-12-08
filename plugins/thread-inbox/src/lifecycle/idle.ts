@@ -56,6 +56,8 @@ const EMPTY_EXTRACTION: Omit<ExtractionOutcome, "threadId"> = {
   created: 0,
   updated: 0,
   closed: 0,
+  reopened: 0,
+  restated: 0,
   carriedOver: 0,
   dropped: 0,
   newBlockers: [],

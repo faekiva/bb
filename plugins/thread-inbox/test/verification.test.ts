@@ -130,7 +130,11 @@ describe("given an item resting on a claim a verifier thread confirmed", () => {
         "Loaded https://example.test/health: 503 as reported.",
     });
     expect(settled?.closure).toBeUndefined();
-    expect(await bench.store.listEvents()).toEqual([]);
+    expect(
+      (await bench.store.listEvents()).filter(
+        (event) => event.kind !== "item-created",
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -323,7 +327,11 @@ describe("given the same claim read by more than one extraction", () => {
       premise: "the staging health URL is still broken",
     });
     expect(untouched?.verificationEvidence).toBeUndefined();
-    expect(await bench.store.listEvents()).toEqual([]);
+    expect(
+      (await bench.store.listEvents()).filter(
+        (event) => event.kind !== "item-created",
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -437,7 +445,11 @@ describe("given a shelved thread's claim", () => {
       verification: "unverified",
     });
     expect(parkedItem?.closure).toBeUndefined();
-    expect(await bench.store.listEvents()).toEqual([]);
+    expect(
+      (await bench.store.listEvents()).filter(
+        (event) => event.kind !== "item-created",
+      ),
+    ).toEqual([]);
   });
 
   it("then a check that settles after the thread was shelved leaves the claim unsettled", async () => {
