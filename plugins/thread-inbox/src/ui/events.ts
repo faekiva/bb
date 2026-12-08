@@ -17,13 +17,12 @@ const KNOWN_EVENT_LABELS = {
 
 export const EVENT_LABELS = KNOWN_EVENT_LABELS;
 
-export function eventLabel(kind: InboxEvent["kind"]): string {
+export function eventLabel(kind: string): string {
   const known = (KNOWN_EVENT_LABELS as Partial<Record<string, string>>)[kind];
   if (known !== undefined) return known;
-  return kind
-    .split("-")
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
+  const words = kind.replace(/[-_]+/g, " ").trim();
+  if (words === "") return "Event";
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 export function formatWhen(iso: string, now: number = Date.now()): string {
