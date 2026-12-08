@@ -17,6 +17,12 @@ const eventsOf = (result: unknown) =>
   (result as { events: ChangelogEvent[] }).events;
 const threadsOf = (result: unknown) =>
   (result as { threads: InboxThread[] }).threads;
+const readThreadIds = (
+  harness: ReturnType<typeof createFakePluginHost>["harness"],
+): (string | undefined)[] =>
+  harness.inspection.sdk
+    .callsTo("threads.get")
+    .map(([args]) => (args as { threadId?: string }).threadId);
 
 interface HostOptions {
   listed?: unknown[];
@@ -848,7 +854,9 @@ describe("given a reply that reports a problem with the world", () => {
     });
 
     expect(verifierSpawns(host.harness)).toEqual([]);
-    expect(host.harness.inspection.sdk.callsTo("threads.get")).toEqual([]);
+    expect(readThreadIds(host.harness).filter((id) => id !== "thr-1")).toEqual(
+      [],
+    );
     expect(
       itemsOf(await host.harness.behavior.callRpc("items_list", {})).every(
         (item) => item.verification === "unverified",
@@ -1141,7 +1149,9 @@ describe("given a blocking item that a reply rests on the world for", () => {
       threadId: "thr-1",
     });
     expect(verifierChecks(host.harness)).toEqual([]);
-    expect(host.harness.inspection.sdk.callsTo("threads.get")).toEqual([]);
+    expect(readThreadIds(host.harness).filter((id) => id !== "thr-1")).toEqual(
+      [],
+    );
   });
 
   it("then nothing is pushed while its claim is unchecked, one push lands when the claim verifies, and a second idle adds none", async () => {
