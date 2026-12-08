@@ -1,8 +1,10 @@
 import { experimental_defineHostEntry } from "@get-bb/plugin-sdk/host";
+import { errorMessage } from "../../errors.js";
 import {
   type FilingHostDeps,
   forgejoToken,
   inspectRepo,
+  type RepoReading,
 } from "../../filing/host/entry.js";
 import type { FilingRepoInspection } from "../../filing/host-contract.js";
 import {
@@ -74,11 +76,17 @@ function repoProblem(repo: FilingRepoInspection): string | null {
   return null;
 }
 
+interface GroupOutcome {
+  readonly observations: (PrObservation | null)[];
+  readonly problems: (string | null)[];
+}
+
 async function observeGroup(
   deps: PrHostDeps,
   group: Group,
-): Promise<(PrObservation | null)[]> {
-  const results: (PrObservation | null)[] = group.entries.map(() => null);
+): Promise<GroupOutcome> {
+  const observations: (PrObservation | null)[] = group.entries.map(() => null);
+  const problems: (string | null)[] = group.entries.map(() => null);
   const byBranch: Positioned[] = [];
   const byNumber: Positioned[] = [];
   group.entries.forEach((entry, position) => {
@@ -104,29 +112,33 @@ async function observeGroup(
           )
         : await observeForgejoPullRequests(forgejoDeps, group.repo, branches);
     for (const entry of byBranch) {
-      results[entry.position] = found.get(entry.target.branch) ?? null;
+      observations[entry.position] = found.get(entry.target.branch) ?? null;
     }
   }
 
   for (const entry of byNumber) {
     const number = entry.target.number;
     if (number === undefined) continue;
-    results[entry.position] =
-      group.repo.forge === "github"
-        ? await observeGithubPullRequestByNumber(
-            { run: deps.run },
-            group.repo,
-            group.cwd,
-            number,
-          )
-        : await observeForgejoPullRequestByNumber(
-            forgejoDeps,
-            group.repo,
-            number,
-          );
+    try {
+      observations[entry.position] =
+        group.repo.forge === "github"
+          ? await observeGithubPullRequestByNumber(
+              { run: deps.run },
+              group.repo,
+              group.cwd,
+              number,
+            )
+          : await observeForgejoPullRequestByNumber(
+              forgejoDeps,
+              group.repo,
+              number,
+            );
+    } catch (error: unknown) {
+      problems[entry.position] = errorMessage(error);
+    }
   }
 
-  return results;
+  return { observations, problems };
 }
 
 export function prHostHandlers(deps: PrHostDeps) {
@@ -148,11 +160,22 @@ export function prHostHandlers(deps: PrHostDeps) {
           );
           continue;
         }
-        const repo = await inspectRepo(deps, target.path);
+        let reading: RepoReading;
+        try {
+          reading = await inspectRepo(deps, target.path);
+        } catch (error: unknown) {
+          results[index] = problemResult(
+            target,
+            `could not read the thread's checkout at ${target.path}: ${errorMessage(error)}`,
+          );
+          continue;
+        }
+        const repo = reading.repo;
         if (repo === null) {
           results[index] = problemResult(
             target,
-            `the thread's checkout at ${target.path} is not a git repository`,
+            reading.reason ??
+              `the thread's checkout at ${target.path} is not a git repository`,
           );
           continue;
         }
@@ -191,15 +214,19 @@ export function prHostHandlers(deps: PrHostDeps) {
         if (meta === undefined) continue;
         const withEntries: Group = { ...meta, entries };
         try {
-          const observations = await observeGroup(deps, withEntries);
+          const outcome = await observeGroup(deps, withEntries);
           for (const [position, entry] of entries.entries()) {
-            results[entry.index] = {
-              path: entry.target.path,
-              branch: entry.target.branch,
-              number: entry.target.number ?? null,
-              pr: observations[position] ?? null,
-              problem: null,
-            };
+            const problem = outcome.problems[position] ?? null;
+            results[entry.index] =
+              problem === null
+                ? {
+                    path: entry.target.path,
+                    branch: entry.target.branch,
+                    number: entry.target.number ?? null,
+                    pr: outcome.observations[position] ?? null,
+                    problem: null,
+                  }
+                : problemResult(entry.target, problem);
           }
         } catch (error: unknown) {
           const message =

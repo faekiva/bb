@@ -1,7 +1,7 @@
 import { errorMessage } from "../errors.js";
 import type { FilingHost } from "./host-client.js";
 import type { FilingWorld } from "./resolve.js";
-import type { WorkspaceSource } from "./workspaces.js";
+import type { ThreadWorkspace, WorkspaceSource } from "./workspaces.js";
 
 export interface WorldSourceDeps {
   host: Pick<FilingHost, "inspect">;
@@ -23,35 +23,62 @@ export interface WorldSource {
 
 export const WORLD_TTL_MS = 30_000;
 
-interface Cached {
+interface Cached<T> {
   readonly at: number;
-  readonly lookup: WorldLookup;
+  readonly value: T;
+}
+
+function memoize<T>(ttlMs: number, now: () => number) {
+  const settled = new Map<string, Cached<T>>();
+  const inFlight = new Map<string, Promise<T>>();
+  return (key: string, load: () => Promise<T>): Promise<T> => {
+    const hit = settled.get(key);
+    if (hit !== undefined && now() - hit.at < ttlMs) {
+      return Promise.resolve(hit.value);
+    }
+    const running = inFlight.get(key);
+    if (running !== undefined) return running;
+    const run = load()
+      .then((value) => {
+        settled.set(key, { at: now(), value });
+        return value;
+      })
+      .finally(() => {
+        inFlight.delete(key);
+      });
+    inFlight.set(key, run);
+    return run;
+  };
+}
+
+function workspaceKey(workspace: ThreadWorkspace): string {
+  return `${workspace.hostId}\u0000${workspace.path}`;
 }
 
 export function createWorldSource(deps: WorldSourceDeps): WorldSource {
   const now = deps.now ?? Date.now;
   const ttlMs = deps.ttlMs ?? WORLD_TTL_MS;
-  const cached = new Map<string, Cached>();
-  const inFlight = new Map<string, Promise<WorldLookup>>();
+  const threads = memoize<WorldLookup>(ttlMs, now);
+  const inspections = memoize<WorldLookup>(ttlMs, now);
 
-  const inspect = async (threadId: string): Promise<WorldLookup> => {
-    const workspace = await deps.workspaces
-      .workspaceFor(threadId)
-      .catch((error: unknown) => {
-        const reason = errorMessage(error);
-        deps.log?.warn(
-          `thread-inbox could not read ${threadId}'s workspace: ${reason}`,
-        );
-        return { reason };
-      });
-    if (workspace === null) return { world: null, reason: null };
-    if ("reason" in workspace) return { world: null, reason: workspace.reason };
+  const inspectWorkspace = async (
+    workspace: ThreadWorkspace,
+  ): Promise<WorldLookup> => {
     try {
       const found = await deps.host.inspect({
         hostId: workspace.hostId,
         path: workspace.path,
         substrateDir: await deps.substrateDir(),
       });
+      if (!found.workspace.present) {
+        const reason =
+          found.workspace.reason ??
+          `its worktree at ${workspace.path} is no longer there`;
+        deps.log?.warn(
+          `thread-inbox cannot file from ${workspace.path}: ${reason}`,
+        );
+        return { world: null, reason };
+      }
       return {
         world: {
           hostId: workspace.hostId,
@@ -80,22 +107,24 @@ export function createWorldSource(deps: WorldSourceDeps): WorldSource {
     }
   };
 
+  const load = async (threadId: string): Promise<WorldLookup> => {
+    const workspace = await deps.workspaces
+      .workspaceFor(threadId)
+      .catch((error: unknown) => {
+        const reason = errorMessage(error);
+        deps.log?.warn(
+          `thread-inbox could not read ${threadId}'s workspace: ${reason}`,
+        );
+        return { reason };
+      });
+    if (workspace === null) return { world: null, reason: null };
+    if ("reason" in workspace) return { world: null, reason: workspace.reason };
+    return inspections(workspaceKey(workspace), () => inspectWorkspace(workspace));
+  };
+
   return {
-    async worldFor(threadId: string): Promise<WorldLookup> {
-      const hit = cached.get(threadId);
-      if (hit !== undefined && now() - hit.at < ttlMs) return hit.lookup;
-      const pending = inFlight.get(threadId);
-      if (pending !== undefined) return pending;
-      const run = inspect(threadId)
-        .then((lookup) => {
-          cached.set(threadId, { at: now(), lookup });
-          return lookup;
-        })
-        .finally(() => {
-          inFlight.delete(threadId);
-        });
-      inFlight.set(threadId, run);
-      return run;
+    worldFor(threadId: string): Promise<WorldLookup> {
+      return threads(threadId, () => load(threadId));
     },
   };
 }
