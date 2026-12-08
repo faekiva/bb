@@ -179,9 +179,9 @@ jobs:
   desktop:
     name: Build macOS arm64 desktop zip
     # GitHub-hosted: free for a public repository, and arm64. macos-15's
-    # arm64 pool left jobs unacquired for 15 minutes ("not acquired by
-    # Runner of type hosted", 2026-12-08); macos-14 is the other arm64 image.
-    runs-on: macos-14
+    # arm64 pool left jobs unacquired until GitHub cancelled them ("not
+    # acquired by Runner of type hosted", 2026-12-08); macos-14 is retired.
+    runs-on: macos-26
     timeout-minutes: 60
     outputs:
       asset: ${{ steps.zip.outputs.asset }}
