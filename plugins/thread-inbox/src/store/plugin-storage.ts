@@ -9,6 +9,7 @@ import {
   type Item,
   type ItemClosureInput,
   itemClosureInputSchema,
+  itemCreatedReason,
   type ItemPatch,
   itemPatchSchema,
   type ItemQuery,
@@ -270,8 +271,16 @@ export function createPluginStorageStore(
         updatedAt: at,
         lastSeenAt: at,
       });
-      db.prepare(INSERT_ITEM).run(...itemParams(item));
-      return item;
+      return inTransaction(() => {
+        db.prepare(INSERT_ITEM).run(...itemParams(item));
+        insertEvent({
+          kind: "item-created",
+          threadId: item.threadId,
+          itemId: item.id,
+          reason: itemCreatedReason(item),
+        });
+        return item;
+      });
     },
 
     async getItem(id: string): Promise<Item | undefined> {

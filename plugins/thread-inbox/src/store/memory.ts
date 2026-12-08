@@ -8,6 +8,7 @@ import {
   type Item,
   type ItemClosureInput,
   itemClosureInputSchema,
+  itemCreatedReason,
   type ItemPatch,
   itemPatchSchema,
   type ItemQuery,
@@ -65,6 +66,12 @@ export function createMemoryStore(deps: StoreDeps = {}): InboxStore {
         lastSeenAt: at,
       });
       items.push(item);
+      appendEvent({
+        kind: "item-created",
+        threadId: item.threadId,
+        itemId: item.id,
+        reason: itemCreatedReason(item),
+      });
       return clone(item);
     },
 
