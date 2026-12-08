@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
+import type { VerifiedPushes } from "../src/notifications/verified.js";
 import type { InboxStore, Item, NewItem } from "../src/store/types.js";
-import type { VerifierRequest, VerifierThreads } from "../src/verification/threads.js";
+import {
+  type VerifierRequest,
+  type VerifierThreads,
+  VerifierTimeoutError,
+} from "../src/verification/threads.js";
 import {
   type ClaimVerifier,
   createClaimVerifier,
@@ -16,6 +21,7 @@ interface Bench {
   verifier: ClaimVerifier;
   requests: VerifierRequest[];
   warnings: string[];
+  pushed: string[];
   hooks: Hooks;
   changes(): number;
   claim(input?: Partial<NewItem>): Promise<Item>;
@@ -36,9 +42,19 @@ function createBench(
   const testStore = createTestStore();
   const requests: VerifierRequest[] = [];
   const warnings: string[] = [];
+  const pushed: string[] = [];
   const hooks: Hooks = {};
   let changes = 0;
   const queued = [...replies];
+  const pushes: VerifiedPushes = {
+    async push(itemId) {
+      pushed.push(itemId);
+      return "pushed";
+    },
+    async flush() {
+      return { pushed: 0, failed: 0 };
+    },
+  };
 
   const threads: VerifierThreads = {
     async check(request) {
@@ -62,6 +78,7 @@ function createBench(
     changed: () => {
       changes += 1;
     },
+    pushes,
     ...(options.maxAttempts === undefined
       ? {}
       : { maxAttempts: options.maxAttempts }),
@@ -76,6 +93,7 @@ function createBench(
     verifier,
     requests,
     warnings,
+    pushed,
     hooks,
     changes: () => changes,
     async claim(input = {}) {
@@ -547,5 +565,85 @@ describe("given a shelved thread's claim", () => {
     expect(report).toMatchObject({ claims: 1, verified: 1 });
     expect(bench.requests).toHaveLength(1);
     expect((await bench.store.getItem(item.id))?.verification).toBe("verified");
+  });
+});
+
+describe("given a verifier that runs out of its window", () => {
+  it("then the claim keeps evidence of the stop and stays honestly unverified without a push", async () => {
+    const bench = createBench([
+      new VerifierTimeoutError({
+        timeoutMs: 600_000,
+        partial: "",
+        retryPending: false,
+      }),
+    ]);
+    const item = await bench.claim({ kind: "ask", blocking: true });
+    await bench.store.updateItem(item.id, { notifyPending: true });
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toEqual({
+      claims: 1,
+      verified: 0,
+      dismissed: 0,
+      failed: 1,
+      skipped: 0,
+    });
+    const settled = await bench.store.getItem(item.id);
+    expect(settled).toMatchObject({
+      status: "open",
+      verification: "unverified",
+    });
+    expect(settled?.verificationEvidence).toContain(
+      "still working after 10 min",
+    );
+    expect(settled?.closure).toBeUndefined();
+    expect(await bench.store.listEvents()).toEqual([]);
+    expect(bench.pushed).toEqual([]);
+    expect(bench.warnings.join("\n")).toContain("still working after 10 min");
+  });
+
+  it("then the claim is not spawned over and over after that window is spent", async () => {
+    const bench = createBench([
+      new VerifierTimeoutError({
+        timeoutMs: 600_000,
+        partial: "the page was still loading",
+        retryPending: false,
+      }),
+    ]);
+    const item = await bench.claim();
+
+    await bench.verifier.verifyPending();
+    const again = await bench.verifier.verifyPending();
+    const third = await bench.verifier.verifyPending();
+
+    expect(again).toMatchObject({ failed: 0, skipped: 1 });
+    expect(third).toMatchObject({ failed: 0, skipped: 1 });
+    expect(bench.requests).toHaveLength(1);
+    const settled = await bench.store.getItem(item.id);
+    expect(settled?.verification).toBe("unverified");
+    expect(settled?.verificationEvidence).toContain("the page was still loading");
+    expect(bench.pushed).toEqual([]);
+  });
+
+  it("then a window lost while a provider retry was pending is tried once more", async () => {
+    const bench = createBench([
+      new VerifierTimeoutError({
+        timeoutMs: 600_000,
+        partial: "",
+        retryPending: true,
+      }),
+      verdict("verified", "503 confirmed on the second visit."),
+    ]);
+    const item = await bench.claim();
+
+    const first = await bench.verifier.verifyPending();
+    expect(first).toMatchObject({ failed: 1 });
+
+    const second = await bench.verifier.verifyPending();
+    expect(second).toMatchObject({ verified: 1 });
+    expect(bench.requests).toHaveLength(2);
+    expect((await bench.store.getItem(item.id))?.verification).toBe("verified");
+    expect(bench.pushed).toEqual([item.id]);
   });
 });

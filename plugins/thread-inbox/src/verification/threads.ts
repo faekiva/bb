@@ -19,11 +19,60 @@ export interface VerifierThreadOptions {
 
 export const VERIFIER_PURPOSE = "thread-inbox-verification";
 
+export const DEFAULT_VERIFIER_TIMEOUT_MS = 600_000;
+
+const MAX_PARTIAL_CHARS = 400;
+const RETRY_PENDING = /a retry is (?:scheduled|waiting)/u;
+
+export class VerifierTimeoutError extends Error {
+  readonly timeoutMs: number;
+  readonly partial: string;
+  readonly retryPending: boolean;
+
+  constructor(args: {
+    timeoutMs: number;
+    partial: string;
+    retryPending: boolean;
+  }) {
+    const stopped = `the checker was still working after ${minutesOf(args.timeoutMs)}; it was stopped`;
+    super(
+      args.partial === ""
+        ? stopped
+        : `${stopped}, and had said: ${args.partial}`,
+    );
+    this.name = "VerifierTimeoutError";
+    this.timeoutMs = args.timeoutMs;
+    this.partial = args.partial;
+    this.retryPending = args.retryPending;
+  }
+}
+
+export function isVerifierTimeout(
+  error: unknown,
+): error is VerifierTimeoutError {
+  return error instanceof VerifierTimeoutError;
+}
+
+function minutesOf(timeoutMs: number): string {
+  const minutes = Math.floor(timeoutMs / 60_000);
+  return minutes < 1 ? "less than a minute" : `${String(minutes)} min`;
+}
+
+function threadWaitTimedOut(error: unknown): error is Error {
+  return error instanceof Error && error.name === "ThreadWaitTimeoutError";
+}
+
+function tail(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= MAX_PARTIAL_CHARS) return trimmed;
+  return `…${trimmed.slice(-MAX_PARTIAL_CHARS)}`;
+}
+
 export function createSdkVerifierThreads(
   bb: Pick<BbPluginApi, "sdk" | "log">,
   options: VerifierThreadOptions = {},
 ): VerifierThreads {
-  const timeoutMs = options.timeoutMs ?? 120_000;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_VERIFIER_TIMEOUT_MS;
 
   return {
     async check({ threadId, itemId, title, prompt }) {
@@ -45,11 +94,20 @@ export function createSdkVerifierThreads(
       });
 
       try {
-        await sdk.threads.wait({
-          threadId: worker.id,
-          status: "idle",
-          timeoutMs,
-        });
+        try {
+          await sdk.threads.wait({
+            threadId: worker.id,
+            status: "idle",
+            timeoutMs,
+          });
+        } catch (error: unknown) {
+          if (!threadWaitTimedOut(error)) throw error;
+          throw new VerifierTimeoutError({
+            timeoutMs,
+            partial: tail(await partialOutput(sdk, worker.id)),
+            retryPending: RETRY_PENDING.test(error.message),
+          });
+        }
         const { output } = await sdk.threads.output({ threadId: worker.id });
         return output ?? "";
       } finally {
@@ -70,4 +128,14 @@ export function createSdkVerifierThreads(
       }
     },
   };
+}
+
+async function partialOutput(
+  sdk: Pick<BbPluginApi["sdk"], "threads">,
+  threadId: string,
+): Promise<string> {
+  const { output } = await sdk.threads.output({ threadId }).catch(() => ({
+    output: null,
+  }));
+  return output ?? "";
 }
