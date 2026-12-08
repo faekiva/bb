@@ -1,7 +1,11 @@
 import { Icon } from "@/components/ui/icon";
 import { PR_PHASE_LABELS } from "../prs/types.js";
 import { formatWhen } from "./events.js";
-import { verificationBadge } from "./inbox-data.js";
+import {
+  verificationBadge,
+  verificationEvidence,
+  verificationEvidenceLabel,
+} from "./inbox-data.js";
 import { ItemAnswers } from "./item-answers.js";
 import { ItemFiling } from "./item-filing.js";
 import { isAnswerableKind, KIND_ICONS, KIND_SINGULAR } from "./kinds.js";
@@ -35,10 +39,9 @@ export function ItemRow({
   onOpenPrs,
 }: ItemRowProps) {
   const verification = verificationBadge(item);
-  const evidence =
-    item.verification === "verified"
-      ? (item.verificationEvidence ?? null)
-      : null;
+  const evidence = verificationEvidence(item);
+  const evidenceLabel =
+    evidence === null ? null : verificationEvidenceLabel(item.verification);
   const answerable = isAnswerableKind(item.kind);
   const detail = answerable ? (item.detail ?? null) : null;
   const pr = item.kind === "pr" ? prs.entryFor(item.id) : undefined;
@@ -107,8 +110,12 @@ export function ItemRow({
           {evidence === null ? null : (
             <p
               data-verification-evidence
+              data-verification-evidence-state={item.verification}
               className="mt-1 text-2xs leading-4 text-subtle-foreground"
             >
+              {evidenceLabel === null ? null : (
+                <span className="text-foreground">{evidenceLabel} </span>
+              )}
               {evidence}
             </p>
           )}
