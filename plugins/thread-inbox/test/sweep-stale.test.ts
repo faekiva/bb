@@ -7,6 +7,7 @@ import {
   closeStaleThreadItems,
   createModelStaleJudge,
   staleCandidates,
+  staleRefusal,
 } from "../src/sweep/stale.js";
 import type { StaleVerdict } from "../src/sweep/prompts.js";
 import type { Item } from "../src/store/types.js";
@@ -365,6 +366,125 @@ describe("given the model that judges stale items", () => {
     expect(model.requests[0]?.model).toBe("neuralwatt/nw-flash-flex");
     expect(outcome.closed).toBe(0);
     expect(closed).toEqual([]);
+  });
+});
+
+describe("given a question picker's Ask that is older than a day", () => {
+  function pickerItem() {
+    return oldItem({
+      id: "item-picker",
+      kind: "ask",
+      text: "Database",
+    });
+  }
+
+  const withPicker = () => ({
+    ...pickerItem(),
+    blocking: true,
+    picker: { interactionId: "pint_1", questionId: "q0" },
+    answers: [
+      {
+        label: "Shared Postgres (Recommended)",
+        text: "Shared Postgres",
+        route: "thread" as const,
+      },
+      { label: "Local SQLite", text: "Local SQLite", route: "thread" as const },
+    ],
+  });
+
+  it("then it is never a stale candidate, however old it is", () => {
+    expect(staleCandidates([withPicker()], NOW)).toEqual([]);
+    expect(
+      staleCandidates(
+        [
+          withPicker(),
+          sweepItem({ id: "item-status", kind: "status", text: "x" }),
+        ],
+        NOW,
+      ),
+    ).toEqual([]);
+  });
+
+  it("then the judge is never asked about it", async () => {
+    const { store } = recordingStore();
+    let asked = 0;
+
+    const outcome = await closeStaleThreadItems(
+      {
+        store,
+        facts: materialFacts(),
+        judge: {
+          verdicts: async () => {
+            asked += 1;
+            return [];
+          },
+        },
+        now: () => NOW,
+      },
+      {
+        thread: THREAD,
+        items: [withPicker()],
+        descendants: [],
+        descendantItems: new Map(),
+      },
+    );
+
+    expect(asked).toBe(0);
+    expect(outcome).toMatchObject({ considered: 0, closed: 0 });
+  });
+
+  it("then the closure path refuses it even if a widened candidate list offered it", () => {
+    expect(staleRefusal(withPicker())).toBe(
+      "its live picker decides when it closes",
+    );
+    expect(
+      staleRefusal(oldItem({ id: "item-ask", kind: "ask", text: "Which db?" })),
+    ).toBeNull();
+    expect(
+      staleRefusal({
+        ...oldItem({ id: "item-pr", kind: "pr", text: "PR #21." }),
+      }),
+    ).toBe("its own state decides when it closes");
+  });
+
+  it("then a verdict naming it closes nothing and leaves every other candidate alone", async () => {
+    const { store, closed } = recordingStore();
+
+    const outcome = await closeStaleThreadItems(
+      {
+        store,
+        facts: materialFacts(),
+        judge: {
+          verdicts: async () => [
+            {
+              itemId: "item-picker",
+              how: "resolved-elsewhere",
+              evidence: "The database choice landed on main.",
+              source: "commit abc1234",
+            },
+          ],
+        },
+        now: () => NOW,
+        log: { warn: () => {} },
+      },
+      {
+        thread: THREAD,
+        items: [
+          withPicker(),
+          oldItem({
+            id: "item-docs",
+            kind: "find",
+            text: "The runbook is gone.",
+          }),
+        ],
+        descendants: [],
+        descendantItems: new Map(),
+      },
+    );
+
+    expect(closed).toEqual([]);
+    expect(outcome.closed).toBe(0);
+    expect(outcome.considered).toBe(1);
   });
 });
 
