@@ -176,6 +176,25 @@ export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
     reason: string,
     options: { evidence?: string; terminal?: boolean } = {},
   ): Promise<ClaimCheckOutcome> => {
+    if (!(await stillClaims(item))) {
+      const current = await deps.store.getItem(item.id).catch(() => undefined);
+      if (
+        current?.status === "closed" &&
+        current.verification === "verifying"
+      ) {
+        await deps.store
+          .updateItem(current.id, {
+            verification: "unverified",
+            verificationEvidence: null,
+          })
+          .catch(() => undefined);
+      }
+      deps.log.warn(
+        `premise check for ${item.id} in ${item.threadId} finished after the claim changed; its result was dropped`,
+      );
+      announce();
+      return "skipped";
+    }
     attempts.set(
       key,
       options.terminal === true
