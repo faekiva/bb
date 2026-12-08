@@ -287,4 +287,25 @@ describe("desktop update service", () => {
       vi.useRealTimers();
     }
   });
+
+  it("never fetches when the build has no update feed", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const service = createDesktopUpdateService({
+      channel: "latest",
+      currentVersion: "0.0.1",
+      enabled: true,
+      feedUrl: null,
+      fetchImpl,
+      logger: { warn() {} },
+      now: () => Date.parse(checkedAt),
+      platform: "macos",
+    });
+
+    service.start();
+    const info = await service.checkForUpdates();
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(info.lastCheckedAt).toBeNull();
+    expect(info.updateAvailable).toBe(false);
+  });
 });

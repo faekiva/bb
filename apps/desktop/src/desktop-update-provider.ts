@@ -5,17 +5,34 @@ import {
 
 type DesktopReleaseChannel = "latest" | "nightly";
 
+/**
+ * The repository build.mjs baked in, already validated there. Unbaked runs
+ * (tests, `pnpm dev`) get the fork default: no update feed.
+ */
+function resolveBuiltDesktopUpdateRepository(
+  rawRepository: string | undefined,
+): string | null {
+  const repository = rawRepository?.trim() ?? "";
+  return repository.length === 0 || repository === "none" ? null : repository;
+}
+
+export const DESKTOP_UPDATE_REPOSITORY = resolveBuiltDesktopUpdateRepository(
+  process.env.BB_DESKTOP_UPDATE_REPOSITORY,
+);
+
 interface DesktopReleaseInfo {
   appId: "dev.bb.desktop" | "dev.bb.desktop.nightly";
   applicationName: "bb" | "bb Nightly";
   channel: DesktopReleaseChannel;
   iconFileName: "icon.png" | "icon-nightly.png";
   releaseTag: "desktop-latest" | "desktop-nightly";
-  updateReleaseBaseUrl: string;
+  /** null when the build has no update feed (BB_DESKTOP_UPDATE_REPOSITORY=none). */
+  updateReleaseBaseUrl: string | null;
 }
 
 export function createDesktopReleaseInfo(
   channel: DesktopReleaseChannel,
+  updateRepository: string | null = DESKTOP_UPDATE_REPOSITORY,
 ): DesktopReleaseInfo {
   const nightly = channel === "nightly";
   const releaseTag = nightly ? "desktop-nightly" : "desktop-latest";
@@ -26,7 +43,10 @@ export function createDesktopReleaseInfo(
     channel,
     iconFileName: nightly ? "icon-nightly.png" : "icon.png",
     releaseTag,
-    updateReleaseBaseUrl: `https://github.com/get-bb/bb/releases/download/${releaseTag}/`,
+    updateReleaseBaseUrl:
+      updateRepository === null
+        ? null
+        : `https://github.com/${updateRepository}/releases/download/${releaseTag}/`,
   };
 }
 
@@ -56,7 +76,10 @@ const DESKTOP_UPDATE_RELEASE_BASE_URL =
 
 export function createDesktopUpdateFeedUrl(
   platform: BbDesktopVersionFeedPlatform,
-): string {
+): string | null {
+  if (DESKTOP_UPDATE_RELEASE_BASE_URL === null) {
+    return null;
+  }
   return `${DESKTOP_UPDATE_RELEASE_BASE_URL}${createBbDesktopVersionFeedFileName(platform)}`;
 }
 
@@ -66,11 +89,14 @@ export interface DesktopAutoUpdateFeedConfig {
   url: string;
 }
 
-export const DESKTOP_AUTO_UPDATE_FEED_CONFIG: DesktopAutoUpdateFeedConfig = {
-  channel: DESKTOP_RELEASE_CHANNEL,
-  provider: "generic",
-  url: DESKTOP_UPDATE_RELEASE_BASE_URL,
-};
+export const DESKTOP_AUTO_UPDATE_FEED_CONFIG: DesktopAutoUpdateFeedConfig | null =
+  DESKTOP_UPDATE_RELEASE_BASE_URL === null
+    ? null
+    : {
+        channel: DESKTOP_RELEASE_CHANNEL,
+        provider: "generic",
+        url: DESKTOP_UPDATE_RELEASE_BASE_URL,
+      };
 
 interface DesktopUpdateSupport {
   autoUpdate: boolean;
@@ -81,11 +107,15 @@ interface ResolveDesktopUpdateSupportArgs {
   canReplaceAppImage: (appImagePath: string) => boolean;
   env: NodeJS.ProcessEnv;
   platform: BbDesktopVersionFeedPlatform;
+  updateRepository: string | null;
 }
 
 export function resolveDesktopUpdateSupport(
   args: ResolveDesktopUpdateSupportArgs,
 ): DesktopUpdateSupport {
+  if (args.updateRepository === null) {
+    return { autoUpdate: false, versionCheck: false };
+  }
   if (args.platform === "macos" || args.platform === "windows") {
     return { autoUpdate: true, versionCheck: true };
   }
