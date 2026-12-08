@@ -272,6 +272,13 @@ item with a premise is never taken on trust: while it is unchecked the pane says
   thing works now, or exists) and `inconclusive` (the check could not confirm it)
   close the item as `premise-refuted`, with the check as the changelog reason; a
   refuted claim also records the `refuted` verification state.
+- **Evidence belongs to the premise that earned it.** A check that resets an
+  item's verification clears `verificationEvidence` in the same patch, so a
+  rewritten premise drops the old URL's proof and the next attempt spins with
+  nothing behind it until its own verdict settles. A patch that does not name
+  the evidence leaves it alone, and a legitimately settled claim keeps the
+  evidence its verdict carried. `verificationEvidence: null` in an item patch
+  is how a caller clears it.
 - **Unusable answers fail loudly, not open.** A missing or malformed verdict
   puts the item back to `unverified`, logs the reason, and retries on the next
   pass — at most `maxAttempts` (2) verifier threads per claim per process, so a
