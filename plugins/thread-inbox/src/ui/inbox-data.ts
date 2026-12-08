@@ -166,24 +166,18 @@ export function groupByKind(
   items: readonly InboxItem[],
   threads: readonly InboxThread[],
 ): KindGroup[] {
+  const index = indexThreads(threads);
   const children = indexChildren(threads);
   const facts = itemFacts(items);
-  const index = indexThreads(threads);
+  const occupancy = subtreeKinds(index, children, indexItems(items));
   return INBOX_KIND_ORDER.map((kind) => {
     const rows = indexItems(items.filter((item) => item.kind === kind));
-    const nodes = [...rows.keys()]
-      .map(
-        (threadId) =>
-          index.get(threadId) ?? {
-            id: threadId,
-            title: threadId,
-            parentThreadId: null,
-            shelved: false,
-          },
-      )
+    const nodes = [...candidates(index, rows).values()]
+      .filter((thread) => occupies(occupancy, thread.id, kind))
       .filter(
         (thread) =>
-          thread.parentThreadId === null || !rows.has(thread.parentThreadId),
+          thread.parentThreadId === null ||
+          !occupies(occupancy, thread.parentThreadId, kind),
       )
       .sort((left, right) => left.title.localeCompare(right.title))
       .map((thread) =>
@@ -204,6 +198,66 @@ export function groupByKind(
       count: nodes.reduce((sum, node) => sum + node.count, 0),
     };
   }).filter((group) => group.nodes.length > 0);
+}
+
+function candidates(
+  index: ThreadIndex,
+  rows: ItemRows,
+): ReadonlyMap<string, InboxThread> {
+  const known = new Map<string, InboxThread>(index);
+  for (const threadId of rows.keys()) {
+    if (known.has(threadId)) continue;
+    known.set(threadId, {
+      id: threadId,
+      title: threadId,
+      parentThreadId: null,
+      shelved: false,
+    });
+  }
+  return known;
+}
+
+function subtreeKinds(
+  index: ThreadIndex,
+  children: ChildIndex,
+  rows: ItemRows,
+): ReadonlyMap<string, ReadonlySet<ItemKind>> {
+  const kindsByThread = new Map<string, ReadonlySet<ItemKind>>();
+  const own = (threadId: string): ItemKind[] =>
+    (rows.get(threadId) ?? []).map((item) => item.kind);
+  const walk = (thread: InboxThread, seen: ReadonlySet<string>): Set<ItemKind> => {
+    const kinds = new Set<ItemKind>(own(thread.id));
+    const visited = new Set(seen).add(thread.id);
+    for (const child of children.get(thread.id) ?? []) {
+      if (visited.has(child.id)) continue;
+      for (const kind of walk(child, visited)) kinds.add(kind);
+    }
+    kindsByThread.set(thread.id, kinds);
+    return kinds;
+  };
+  for (const thread of index.values()) {
+    const parentId = thread.parentThreadId;
+    if (parentId !== null && index.has(parentId)) continue;
+    if (kindsByThread.has(thread.id)) continue;
+    walk(thread, new Set());
+  }
+  for (const thread of index.values()) {
+    if (kindsByThread.has(thread.id)) continue;
+    walk(thread, new Set());
+  }
+  for (const threadId of rows.keys()) {
+    if (kindsByThread.has(threadId)) continue;
+    kindsByThread.set(threadId, new Set(own(threadId)));
+  }
+  return kindsByThread;
+}
+
+function occupies(
+  kindsByThread: ReadonlyMap<string, ReadonlySet<ItemKind>>,
+  threadId: string,
+  kind: ItemKind,
+): boolean {
+  return kindsByThread.get(threadId)?.has(kind) === true;
 }
 
 export function shelvedThreadIds(
