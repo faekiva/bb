@@ -4,7 +4,11 @@ import type { ExtractionDeps } from "../src/extraction/extract.js";
 import { createFocusRegistry } from "../src/focus.js";
 import {
   createBackfill,
+  createExtractionCatchUp,
+  extractionFingerprint,
+  type AttemptLog,
   type BackfillThread,
+  type ExtractionAttempt,
   type ThreadSource,
 } from "../src/lifecycle/backfill.js";
 import type { ModelClient } from "../src/model/client.js";
@@ -117,6 +121,222 @@ describe("given open threads that predate the plugin", () => {
     expect(
       (await bench.store.listItems({ status: "all" })).map((item) => item.threadId),
     ).toEqual(["thr-2"]);
+  });
+});
+
+describe("given open threads nobody ever read", () => {
+  function attemptsLog(
+    start: Record<string, ExtractionAttempt> = {},
+  ): AttemptLog & { written: Record<string, ExtractionAttempt>[] } {
+    let current = { ...start };
+    const written: Record<string, ExtractionAttempt>[] = [];
+    return {
+      written,
+      async read() {
+        return current;
+      },
+      async write(next) {
+        current = { ...next };
+        written.push({ ...next });
+      },
+    };
+  }
+
+  function catchUp(
+    model: ModelClient,
+    replies: ReadonlyMap<string, string>,
+    overrides: {
+      limit?: number;
+      shelved?: ReadonlySet<string>;
+      attempts?: ReturnType<typeof attemptsLog>;
+      warnings?: string[];
+    } = {},
+  ) {
+    const bench = setup(model);
+    const attempts = overrides.attempts ?? attemptsLog();
+    const run = createExtractionCatchUp({
+      source: {
+        async listOpenThreads() {
+          return THREADS;
+        },
+        async latestReply(threadId) {
+          const reply = replies.get(threadId);
+          return reply === undefined ? null : reply;
+        },
+      },
+      store: bench.store,
+      extraction: bench.extraction,
+      attempts,
+      shelved: async () => overrides.shelved ?? new Set<string>(),
+      log: {
+        warn(message) {
+          overrides.warnings?.push(message);
+        },
+        info() {},
+      },
+      ...(overrides.limit === undefined ? {} : { limit: overrides.limit }),
+    });
+    return { run, bench, log: attempts };
+  }
+
+  function readingModel(): ModelClient & { prompts: string[] } {
+    return {
+      prompts: [],
+      async complete({ prompt }) {
+        this.prompts.push(prompt);
+        return modelJson({
+          items: [
+            { kind: "status", text: `Where ${threadOfPrompt(prompt)} stands.` },
+          ],
+        });
+      },
+    };
+  }
+
+  it("then the catch-up reads one that has a reply", async () => {
+    const { run, bench } = catchUp(
+      readingModel(),
+      new Map([["thr-1", "I left the retry fix in the worktree."]]),
+    );
+
+    const report = await run();
+
+    expect(report).toMatchObject({
+      threads: 3,
+      candidates: 1,
+      attempted: 1,
+      extracted: 1,
+      created: 1,
+      readThreadIds: ["thr-1"],
+    });
+    expect(
+      (await bench.store.listItems({ status: "all" })).map((item) => [
+        item.threadId,
+        item.text,
+      ]),
+    ).toEqual([["thr-1", "Where thr-1 stands."]]);
+  });
+
+  it("then a thread it read is not read again until its reply changes", async () => {
+    const log = attemptsLog();
+    const model: ModelClient & { prompts: string[] } = {
+      prompts: [],
+      async complete({ prompt }) {
+        this.prompts.push(prompt);
+        return modelJson({ items: [] });
+      },
+    };
+    const replies = new Map([["thr-1", "Nothing to report."]]);
+    const { run } = catchUp(model, replies, { attempts: log });
+
+    const first = await run();
+    const second = await run();
+    replies.set("thr-1", "Actually, one more thing.");
+    const third = await run();
+
+    expect(first.extracted).toBe(1);
+    expect(second).toMatchObject({ candidates: 0, attempted: 0, unchanged: 1 });
+    expect(third.extracted).toBe(1);
+    expect(model.prompts).toHaveLength(2);
+    expect(log.written).toHaveLength(2);
+  });
+
+  it("then an empty reply needs no attempt record", async () => {
+    const log = attemptsLog();
+    const model = readingModel();
+    const { run } = catchUp(
+      model,
+      new Map([
+        ["thr-1", "   "],
+        ["thr-2", "Done."],
+      ]),
+      { attempts: log },
+    );
+
+    const report = await run();
+
+    expect(report).toMatchObject({ candidates: 1, emptyReply: 2, extracted: 1 });
+    expect(Object.keys(log.written[0] ?? {})).toEqual(["thr-2"]);
+    expect(model.prompts).toHaveLength(1);
+  });
+
+  it("then a failed read is retried instead of being recorded", async () => {
+    const log = attemptsLog();
+    const model: ModelClient = {
+      async complete() {
+        throw new Error("HTTP 502: Host is not connected");
+      },
+    };
+    const warnings: string[] = [];
+    const { run } = catchUp(
+      model,
+      new Map([["thr-1", "I left the retry fix in the worktree."]]),
+      { attempts: log, warnings },
+    );
+
+    const report = await run();
+
+    expect(report).toMatchObject({ extracted: 0, failed: 1, readThreadIds: [] });
+    expect(warnings.join("\n")).toContain("catch-up for thr-1 failed");
+    expect(log.written).toEqual([]);
+  });
+
+  it("then one run reads only its share and the next picks up the rest", async () => {
+    const { run } = catchUp(
+      readingModel(),
+      new Map([
+        ["thr-1", "first reply"],
+        ["thr-2", "second reply"],
+        ["thr-3", "third reply"],
+      ]),
+      { limit: 2 },
+    );
+
+    const first = await run();
+    const second = await run();
+
+    expect(first).toMatchObject({ candidates: 3, attempted: 2, beyondLimit: 1 });
+    expect(first.readThreadIds).toHaveLength(2);
+    expect(second).toMatchObject({ candidates: 1, attempted: 1, extracted: 1 });
+    expect(first.readThreadIds).not.toContain(second.readThreadIds[0]);
+  });
+
+  it("then a thread whose reply changed after it was read is read again", async () => {
+    const log = attemptsLog({
+      "thr-2": {
+        reply: extractionFingerprint("an older reply"),
+        at: "2026-12-01T00:00:00.000Z",
+      },
+    });
+    const { run } = catchUp(
+      readingModel(),
+      new Map([
+        ["thr-1", "first reply"],
+        ["thr-2", "second reply"],
+      ]),
+      { attempts: log, limit: 1 },
+    );
+
+    const first = await run();
+    const second = await run();
+
+    expect(first.readThreadIds).toEqual(["thr-1"]);
+    expect(second.readThreadIds).toEqual(["thr-2"]);
+  });
+
+  it("then a shelved thread is not read", async () => {
+    const { run } = catchUp(
+      readingModel(),
+      new Map([
+        ["thr-1", "first reply"],
+        ["thr-2", "second reply"],
+      ]),
+      { shelved: new Set(["thr-1"]) },
+    );
+
+    const report = await run();
+
+    expect(report.readThreadIds).toEqual(["thr-2"]);
   });
 });
 
