@@ -11,6 +11,8 @@ import {
   threadForest,
   threadNameIndex,
   verificationBadge,
+  verificationEvidence,
+  verificationEvidenceLabel,
   waitingItems,
 } from "../src/ui/inbox-data.js";
 import type { InboxItem, InboxThread } from "../src/ui/types.js";
@@ -410,5 +412,33 @@ describe("given items whose claims are checked", () => {
       verificationBadge(item({ ...base, id: "gone", verification: "refuted" }))
         ?.label,
     ).toBe("Refuted");
+  });
+
+  it("then a check that ran and did not settle is its own honest state", () => {
+    const timedOut = item({
+      id: "timeout",
+      threadId: "thr-a",
+      kind: "find",
+      text: "The URL is down",
+      premise: "https://example.test",
+      verification: "unverified",
+      verificationEvidence: "The verifier thread did not finish within 120s.",
+    });
+
+    const badge = verificationBadge(timedOut);
+    expect(badge?.label).toBe("Check did not settle");
+    expect(badge?.note).toContain("not a finding that the claim is false");
+    expect(verificationEvidence(timedOut)).toBe(
+      "The verifier thread did not finish within 120s.",
+    );
+    expect(verificationEvidenceLabel("unverified")).toBe(
+      "The check did not settle:",
+    );
+    expect(verificationEvidenceLabel("verified")).toBeNull();
+    expect(
+      verificationEvidence(
+        item({ id: "nothing-recorded", threadId: "thr-a", kind: "find", text: "t" }),
+      ),
+    ).toBeNull();
   });
 });
