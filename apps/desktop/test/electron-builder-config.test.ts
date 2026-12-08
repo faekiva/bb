@@ -801,6 +801,33 @@ describe("electron-builder signing config", () => {
     expect(config.mac.notarize).toBe(false);
   });
 
+  it("signs ad-hoc with hardened runtime when CSC_NAME is - and no secrets are set", async () => {
+    const result = await runConfigScript({
+      CSC_IDENTITY_AUTO_DISCOVERY: "false",
+      CSC_NAME: "-",
+    });
+    const config = electronBuilderConfigSchema.parse(JSON.parse(result.stdout));
+
+    expect(result.exitCode).toBe(0);
+    expect(config.mac.identity).toBe("-");
+    expect(config.mac.hardenedRuntime).toBe(true);
+    expect(config.mac.notarize).toBe(false);
+  });
+
+  it("rejects an ad-hoc identity alongside signing and notarization secrets", async () => {
+    const result = await runConfigScript({
+      APPLE_APP_SPECIFIC_PASSWORD: "app-password",
+      APPLE_ID: "sawyer@example.com",
+      APPLE_TEAM_ID: "TEAMID1234",
+      CSC_KEY_PASSWORD: "p12-password",
+      CSC_LINK: "base64-p12",
+      CSC_NAME: "-",
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("CSC_NAME=- requests an ad-hoc signature");
+  });
+
   it("rejects partial signing secret sets", async () => {
     const partialAppleCredentials = await runConfigScript({
       APPLE_ID: "sawyer@example.com",

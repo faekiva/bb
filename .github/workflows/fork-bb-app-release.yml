@@ -1,18 +1,44 @@
-# Fork-only: build the `bb-app` tarball the homelab's nix pin installs and
-# attach it to a release, so a derivation can `fetchurl` it by an immutable
-# URL. Upstream publishes the same tarball to npm
-# (`.github/workflows/publish-bb-app.yml`); a fork cannot own the `bb-app`
-# package name there, so a release asset takes npm's place.
+# Fork-only: build what the homelab's nix pins install and attach it to a
+# release, so a derivation can `fetchurl` each by an immutable URL. Every
+# release carries two assets:
+#
+# - `bb-app-<version>.tgz`, the `bb-app` tarball. Upstream publishes the same
+#   tarball to npm (`.github/workflows/publish-bb-app.yml`); a fork cannot own
+#   the `bb-app` package name there, so a release asset takes npm's place.
+# - `bb-desktop-<version>-arm64.zip`, the macOS arm64 desktop app: `bb.app`
+#   zipped with `ditto -c -k --norsrc --keepParent`, so `bb.app/` is the
+#   archive's one top-level entry and the zip holds no `._*` AppleDouble
+#   files: Info-ZIP `unzip` (what the nix derivation extracts with) writes
+#   those into the bundle as ordinary files, which breaks its seal. Upstream's desktop releases are Developer ID signed and
+#   notarized with secrets a fork does not have; this bundle is ad-hoc signed
+#   instead (an unsigned one makes syspolicyd evaluate every exec in the app's
+#   process tree), and is built with `BB_DESKTOP_UPDATE_REPOSITORY` unset, the
+#   fork default `none`: no `app-update.yml`, no self-updating out of the
+#   read-only nix store path it is installed from.
 #
 # Tag format is `v<bb-app version>-fork.<short sha>` — upstream's desktop
 # releases own `desktop-v<version>` tags and reach this fork through the
-# upstream sync, so the tag must not collide with theirs. The asset name is
-# plain `bb-app-<version>.tgz`, which is what the nix derivation expects.
+# upstream sync, so the tag must not collide with theirs. `apps/desktop` is
+# version-lockstepped with `packages/bb-app`, so both assets carry the same
+# `<version>`; the asset names are what the nix derivations expect.
+#
+# A published asset is what a nix hash points at, so neither job rebuilds one
+# in place: an existing release is left alone unless dispatched with `force`,
+# except that a desktop zip missing from it (its run was cancelled or failed
+# after the tarball published) is filled in.
+#
+# Pull requests that touch this file or `apps/desktop` run only the desktop
+# build, signature check, zip and smoke test, and keep the zip as a workflow
+# artifact; nothing publishes from a pull request.
 name: Fork bb-app release
 
 on:
   push:
     branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/fork-bb-app-release.yml
+      - apps/desktop/**
   workflow_dispatch:
     inputs:
       force:
@@ -20,13 +46,16 @@ on:
         type: boolean
         default: false
 
-# Publishing a release needs write; nothing else here inherits a token.
+# Only the publishing jobs get write; nothing else inherits a writable token.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: fork-bb-app-release-${{ github.ref }}
-  cancel-in-progress: true
+  # A main run is not cancelled midway: the tarball publishes before the
+  # desktop zip uploads, and a cancellation between the two leaves a release
+  # the next run (a newer commit, a newer tag) never revisits.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Older fork releases are pruned after a successful publish; the nix pin
@@ -37,8 +66,14 @@ env:
 jobs:
   release:
     name: Build and publish bb-app tarball
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.pack.outputs.tag }}
+      version: ${{ steps.pack.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -140,3 +175,193 @@ jobs:
                 echo "pruning $old"
                 gh release delete "$old" --yes --cleanup-tag
               done
+
+  desktop:
+    name: Build macOS arm64 desktop zip
+    # GitHub-hosted: free for a public repository, and arm64. macos-15's
+    # arm64 pool left jobs unacquired until GitHub cancelled them ("not
+    # acquired by Runner of type hosted", 2026-12-08); macos-14 is retired.
+    runs-on: macos-26
+    timeout-minutes: 60
+    outputs:
+      asset: ${{ steps.zip.outputs.asset }}
+      version: ${{ steps.zip.outputs.version }}
+    env:
+      # electron-builder's ad-hoc identity (scripts/run-electron-builder.mjs
+      # "adhoc" mode): every nested binary signed with hardened runtime and the
+      # app's entitlements, no certificate, no notarization.
+      CSC_NAME: "-"
+      # electron-builder skips signing on any pull_request build unless told
+      # otherwise; there is no secret here for a pull request to leak.
+      CSC_FOR_PULL_REQUEST: "true"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          run_install: false
+
+      # Upstream's desktop build (`build-desktop.yml`) packages on Node 22.
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22.x
+          cache: pnpm
+
+      - name: Verify arm64 runner
+        run: test "$(uname -m)" = "arm64"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # `package` is electron-builder --mac --dir --arm64: the bare .app under
+      # release/mac-arm64, which is all the zip needs. turbo builds bb-app and
+      # the desktop dist first.
+      - name: Package bb.app
+        run: pnpm exec turbo run package --filter=@bb/desktop --output-logs=new-only
+
+      - name: Check the bundle
+        run: |
+          set -euo pipefail
+          app=apps/desktop/release/mac-arm64/bb.app
+          if [[ -e "$app/Contents/Resources/app-update.yml" ]]; then
+            echo "::error::$app ships app-update.yml; BB_DESKTOP_UPDATE_REPOSITORY must stay unset (none) for the fork build."
+            exit 1
+          fi
+          codesign --verify --deep --strict --verbose=2 "$app"
+          details="$(codesign -dv "$app" 2>&1)"
+          echo "$details"
+          grep -q '^Signature=adhoc$' <<<"$details" || {
+            echo "::error::$app is not ad-hoc signed."
+            exit 1
+          }
+          grep -q 'flags=.*runtime' <<<"$details" || {
+            echo "::error::$app lost the hardened runtime."
+            exit 1
+          }
+
+      - name: Zip bb.app
+        id: zip
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./packages/bb-app/package.json").version')"
+          desktop_version="$(node -p 'require("./apps/desktop/package.json").version')"
+          if [[ "$version" != "$desktop_version" ]]; then
+            echo "::error::bb-app ${version} and @bb/desktop ${desktop_version} are out of lockstep."
+            exit 1
+          fi
+          asset="bb-desktop-${version}-arm64.zip"
+          mkdir -p "$RUNNER_TEMP/desktop-zip"
+          # --norsrc: no xattrs as `._*` entries; unzip would add them to the
+          # sealed bundle (codesign: "file added").
+          ditto -c -k --norsrc --keepParent apps/desktop/release/mac-arm64/bb.app "$RUNNER_TEMP/desktop-zip/$asset"
+          {
+            echo "asset=${asset}"
+            echo "version=${version}"
+          } >>"$GITHUB_OUTPUT"
+
+      # Smoke the zip, not the build tree: unpack it the way the nix
+      # derivation does (Info-ZIP unzip), make it read-only like the store,
+      # and put it where smoke:packaged looks for the app.
+      - name: Unpack the zip read-only in place of the build
+        env:
+          ZIP: ${{ runner.temp }}/desktop-zip/${{ steps.zip.outputs.asset }}
+        run: |
+          set -euo pipefail
+          # Byte-wise: some bundle paths are not valid UTF-8 ("cut: stdin:
+          # Illegal byte sequence" on the runner's locale).
+          top="$(zipinfo -1 "$ZIP" | LC_ALL=C cut -d/ -f1 | LC_ALL=C sort -u)"
+          if [[ "$top" != "bb.app" ]]; then
+            echo "::error::expected bb.app/ as the zip's only top-level entry, got: ${top}"
+            exit 1
+          fi
+          rm -rf apps/desktop/release/mac-arm64/bb.app
+          unzip -q "$ZIP" -d apps/desktop/release/mac-arm64
+          chmod -R a-w apps/desktop/release/mac-arm64/bb.app
+          codesign --verify --deep --strict --verbose=2 apps/desktop/release/mac-arm64/bb.app
+
+      - name: Smoke test the unpacked app
+        run: pnpm exec turbo run smoke:packaged --filter=@bb/desktop --force --output-logs=new-only
+
+      - name: Summarize
+        env:
+          ZIP: ${{ runner.temp }}/desktop-zip/${{ steps.zip.outputs.asset }}
+          ASSET: ${{ steps.zip.outputs.asset }}
+        run: |
+          set -euo pipefail
+          hash="sha256-$(openssl dgst -sha256 -binary "$ZIP" | openssl base64 -A)"
+          {
+            echo "## bb desktop fork zip"
+            echo
+            echo "| field | value |"
+            echo "|---|---|"
+            echo "| asset | \`${ASSET}\` |"
+            echo "| size | $(wc -c <"$ZIP" | tr -d ' ') bytes |"
+            echo "| fetchurl hash | \`${hash}\` |"
+            echo "| commit | \`${GITHUB_SHA}\` |"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the zip as a workflow artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bb-desktop-macos-arm64
+          path: ${{ runner.temp }}/desktop-zip/${{ steps.zip.outputs.asset }}
+          retention-days: 7
+          if-no-files-found: error
+
+  desktop-release:
+    name: Attach desktop zip to the release
+    if: github.event_name != 'pull_request'
+    needs: [release, desktop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download the zip
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bb-desktop-macos-arm64
+          path: desktop-zip
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.release.outputs.tag }}
+          VERSION: ${{ needs.release.outputs.version }}
+          DESKTOP_VERSION: ${{ needs.desktop.outputs.version }}
+          ASSET: ${{ needs.desktop.outputs.asset }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [[ "$VERSION" != "$DESKTOP_VERSION" || "$ASSET" != "bb-desktop-${VERSION}-arm64.zip" ]]; then
+            echo "::error::release ${TAG} is bb-app ${VERSION}, but the desktop job built ${ASSET}."
+            exit 1
+          fi
+          zip="desktop-zip/$ASSET"
+          hash="sha256-$(openssl dgst -sha256 -binary "$zip" | openssl base64 -A)"
+          # The release job leaves the release in place whether it created it
+          # or found it, so it exists here.
+          if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq "$ASSET"; then
+            if [[ "$FORCE" != "true" ]]; then
+              # Same rule as the tarball: a nix hash may already pin this zip.
+              echo "$ASSET is already on $TAG — leaving it alone (dispatch with force to overwrite)."
+              exit 0
+            fi
+            gh release upload "$TAG" "$zip" --clobber
+          else
+            gh release upload "$TAG" "$zip"
+            notes="$(gh release view "$TAG" --json body --jq .body)"
+            gh release edit "$TAG" --notes "${notes}
+
+          desktop nix pin (macOS arm64):
+
+          \`\`\`nix
+          url = \"https://github.com/${GH_REPO}/releases/download/${TAG}/${ASSET}\";
+          hash = \"${hash}\";
+          \`\`\`"
+          fi
+          echo "attached $ASSET (${hash}) to $TAG"

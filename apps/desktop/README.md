@@ -91,6 +91,27 @@ machines with no keychain identity (or with `CSC_IDENTITY_AUTO_DISCOVERY=false`,
 as CI sets for workflow-artifact-only builds), artifacts remain unsigned and
 macOS shows the normal Gatekeeper warning on first launch.
 
+To sign without any identity, set `CSC_NAME=-` (and no signing secrets):
+electron-builder then ad-hoc signs the app and every nested helper and
+framework, keeping the hardened runtime and the entitlements in `build/`, and
+skips notarization. This is how the fork's release workflow
+(`.github/workflows/fork-bb-app-release.yml`) builds the
+`bb-desktop-<version>-arm64.zip` it attaches to each `v<version>-fork.<sha>`
+release. To reproduce that artifact locally:
+
+```bash
+CSC_NAME=- pnpm exec turbo run package --filter=@bb/desktop
+codesign --verify --deep --strict --verbose=2 apps/desktop/release/mac-arm64/bb.app
+ditto -c -k --norsrc --keepParent apps/desktop/release/mac-arm64/bb.app bb-desktop-<version>-arm64.zip
+```
+
+Keep `--norsrc`: without it ditto stores extended attributes as `._*`
+AppleDouble entries, which Info-ZIP `unzip` extracts into the bundle as
+ordinary files, and `codesign --verify` then rejects the extracted app.
+
+Leave `BB_DESKTOP_UPDATE_REPOSITORY` unset for it: an app installed read-only
+(from the nix store) must not ship an update feed.
+
 For local verification without publishing, use
 `pnpm exec turbo run package --filter=@bb/desktop` on macOS, or
 `pnpm exec turbo run package:linux --filter=@bb/desktop` on Linux.
