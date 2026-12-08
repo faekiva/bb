@@ -204,6 +204,137 @@ describe("given threads the daily check would not archive", () => {
   });
 });
 
+describe("given a held thread the model described", () => {
+  it("then the card says the reason once and labels the condition instead of the raw detail", async () => {
+    const entry = heldThread();
+    const { slot } = render({ held: [entry] });
+
+    const section = await slot.findByRole("region", { name: "Held back" });
+    expect(within(section).getByText(entry.reason)).toBeTruthy();
+    expect(within(section).getByText("unpushed commits")).toBeTruthy();
+    expect(within(section).queryByText(entry.detail)).toBeNull();
+    slot.unmount();
+  });
+
+  it("then a thread nothing was read from renders its one honest line once", async () => {
+    const sentence = "Nothing read from it says it is finished.";
+    const { slot } = render({
+      held: [
+        heldThread({
+          threadId: "thr-unread",
+          title: "Retry the upload",
+          code: "not-extracted",
+          detail: sentence,
+          reason: sentence,
+        }),
+      ],
+    });
+
+    const section = await slot.findByRole("region", { name: "Held back" });
+    expect(within(section).getAllByText(sentence)).toHaveLength(1);
+    expect(within(section).getByText("reply not read yet")).toBeTruthy();
+    slot.unmount();
+  });
+
+  it("then the conditions that risk work read first", async () => {
+    const { slot } = render({
+      held: [
+        heldThread({
+          threadId: "a",
+          title: "Read nothing",
+          code: "not-extracted",
+        }),
+        heldThread({
+          threadId: "b",
+          title: "Child open",
+          code: "open-descendants",
+        }),
+        heldThread({
+          threadId: "c",
+          title: "Work in a worktree",
+          code: "uncommitted-work",
+        }),
+      ],
+    });
+
+    const section = await slot.findByRole("region", { name: "Held back" });
+    expect(
+      [...section.querySelectorAll("[data-held-code]")].map((node) =>
+        node.getAttribute("data-held-code"),
+      ),
+    ).toEqual(["uncommitted-work", "open-descendants", "not-extracted"]);
+    slot.unmount();
+  });
+});
+
+describe("given many held threads", () => {
+  it("then the section leads with the count and opens on demand", async () => {
+    const held = Array.from({ length: 6 }, (_, index) =>
+      heldThread({
+        threadId: `thr-${String(index)}`,
+        title: `Thread ${String(index)}`,
+      }),
+    );
+    const { slot } = render({ held });
+
+    const section = await slot.findByRole("region", { name: "Held back" });
+    expect(within(section).queryByText("Thread 0")).toBeNull();
+
+    fireEvent.click(within(section).getByRole("button", { name: "Show 6" }));
+    expect(within(section).getByText("Thread 0")).toBeTruthy();
+
+    fireEvent.click(within(section).getByRole("button", { name: "Hide" }));
+    expect(within(section).queryByText("Thread 0")).toBeNull();
+    slot.unmount();
+  });
+});
+
+describe("given held threads beside actionable items", () => {
+  it("then the held section follows the kinds and precedes where threads stand, in both filters", async () => {
+    for (const filter of ["needs-me", "everything"] as const) {
+      const { slot } = render({
+        threads: [
+          thread("thr-ask", "Pick a database"),
+          thread("thr-held-thread", "Retry the upload"),
+        ],
+        items: [
+          item({
+            id: "i-ask",
+            threadId: "thr-ask",
+            kind: "ask",
+            text: "Which database?",
+            blocking: true,
+          }),
+          item({
+            id: "i-status",
+            threadId: "thr-ask",
+            kind: "status",
+            text: "Waiting on you.",
+          }),
+        ],
+        held: [
+          heldThread({ threadId: "thr-held-thread", title: "Retry the upload" }),
+        ],
+      });
+      await slot.findByRole("region", { name: "Held back" });
+      if (filter === "everything") {
+        fireEvent.click(
+          await slot.findByRole("button", { name: /^Everything/u }),
+        );
+      }
+
+      const order = [...slot.container.querySelectorAll("section")].map(
+        (node) => node.getAttribute("aria-label"),
+      );
+      expect(order.indexOf("Asks")).toBeLessThan(order.indexOf("Held back"));
+      expect(order.indexOf("Held back")).toBeLessThan(
+        order.indexOf("Where threads stand"),
+      );
+      slot.unmount();
+    }
+  });
+});
+
 describe("given a shelved thread", () => {
   it("then the Shelved tab offers Unshelve and nothing presses by itself", async () => {
     const { slot } = render(

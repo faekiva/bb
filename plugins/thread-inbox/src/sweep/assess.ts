@@ -106,8 +106,7 @@ export function holdOfThread({
   if (statusItems(openItems).length === 0) {
     return {
       code: "not-extracted",
-      detail:
-        "Its items were never read from a reply, so nothing here says it is finished.",
+      detail: "Nothing read from it says it is finished.",
     };
   }
 
@@ -135,7 +134,7 @@ export function holdOfContent({
   if (lastReply === null || lastReply.trim() === "") {
     return {
       code: "empty-last-reply",
-      detail: "Its last reply is empty, so nothing shows it finished.",
+      detail: "No reply could be read from it, so nothing says it is finished.",
     };
   }
   if (workspace === null) return null;
@@ -169,12 +168,11 @@ const PLAIN_FOLLOW: Partial<Record<HoldCode, string>> = {
   "uncommitted-work": "Nothing shows that work exists anywhere else.",
   "unpushed-commits": "Archiving it would strand them.",
   "workspace-unreadable": "Nothing proves its work is safe to drop.",
-  "not-extracted": "Nothing here says it is finished.",
-  "empty-last-reply": "Archiving it would be a guess.",
 };
 
 export function plainHoldReason(hold: Hold): string {
   const detail = hold.detail.trim();
   const follow = PLAIN_FOLLOW[hold.code];
-  return follow === undefined ? detail : `${detail} ${follow}`;
+  if (follow === undefined) return detail;
+  return detail.includes(follow) ? detail : `${detail} ${follow}`;
 }

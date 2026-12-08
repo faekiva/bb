@@ -242,9 +242,67 @@ describe("given a thread whose title is a prompt fragment", () => {
       ),
     ).toBe("It's looking like it's not finding the Paul Giamatt");
     expect(readableTitle("Migrate to Postgres")).toBe("Migrate to Postgres");
-    expect(readableTitle("@thread:thr_onlymention")).toBe(
-      "@thread:thr_onlymention",
+  });
+
+  it("then a title that is only a mention never shows the raw id", () => {
+    expect(readableTitle("@thread:thr_onlymention")).toBe("Continued thread");
+    expect(readableTitle("continue from @thread:thr_onlymention")).toBe(
+      "Continued thread",
     );
+  });
+
+  it("then a mention resolves to the referenced thread's title", () => {
+    const threads = [
+      thread("thr_source", "Retry the upload"),
+      thread("thr_continued", "continue from @thread:thr_source"),
+      thread("thr_bare", "@thread:thr_source"),
+      thread("thr_loop", "continue from @thread:thr_loop"),
+    ];
+    const titles = new Map(threads.map((entry) => [entry.id, entry.title]));
+
+    expect(readableTitle(threads[1]?.title ?? "", titles)).toBe(
+      "Continued from Retry the upload",
+    );
+    expect(readableTitle(threads[2]?.title ?? "", titles)).toBe(
+      "Retry the upload",
+    );
+    expect(readableTitle(threads[3]?.title ?? "", titles)).toBe(
+      "Continued thread",
+    );
+  });
+
+  it("then the panel, the sidebar and the status list all show the resolved label", () => {
+    const threads = [
+      thread("thr_source", "Retry the upload"),
+      thread("thr_continued", "continue from @thread:thr_source"),
+    ];
+    const items = [
+      item({
+        id: "i-continued",
+        threadId: "thr_continued",
+        kind: "ask",
+        text: "Pick this back up?",
+      }),
+      item({
+        id: "i-continued-status",
+        threadId: "thr_continued",
+        kind: "status",
+        text: "Waiting on the retry cap.",
+      }),
+    ];
+
+    expect(threadNameIndex(threads).get("thr_continued")).toBe(
+      "Continued from Retry the upload",
+    );
+    expect(threadForest(threads, items)[0]?.thread.title).toBe(
+      "Continued from Retry the upload",
+    );
+    expect(groupByKind(items, threads)[0]?.nodes[0]?.thread.title).toBe(
+      "Continued from Retry the upload",
+    );
+    expect(
+      statusThreads(threads, items).map((entry) => entry.thread.title),
+    ).toContain("Continued from Retry the upload");
   });
 
   it("then the sidebar and the rows show the readable label", () => {

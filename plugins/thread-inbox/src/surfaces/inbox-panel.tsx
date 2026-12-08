@@ -12,6 +12,7 @@ import {
   statusLine,
   statusThreads,
   threadNameIndex,
+  titleResolver,
   type KindGroup,
   type StatusGroup,
   waitingItems,
@@ -75,6 +76,10 @@ function InboxTabs({ initialTab }: { initialTab: InboxTab }) {
 
   const threadNames = useMemo(
     () => threadNameIndex(snapshot.threads),
+    [snapshot.threads],
+  );
+  const readable = useMemo(
+    () => titleResolver(snapshot.threads),
     [snapshot.threads],
   );
   const open = useMemo(
@@ -187,18 +192,12 @@ function InboxTabs({ initialTab }: { initialTab: InboxTab }) {
             <>
               <ShelfAsks
                 resurfacing={snapshot.resurfacing}
+                readable={readable}
                 actions={actions}
                 onOpenThreadInbox={openThreadInbox}
               />
               {tab === "inbox" ? (
                 <>
-                  <HeldThreads
-                    held={snapshot.held}
-                    threadNames={threadNames}
-                    offerThreadIds={offerThreadIds}
-                    actions={actions}
-                    onOpenThreadInbox={openThreadInbox}
-                  />
                   <InboxKinds
                     groups={groups}
                     filter={filter}
@@ -209,6 +208,14 @@ function InboxTabs({ initialTab }: { initialTab: InboxTab }) {
                     onOpenThread={openThread}
                     onOpenThreadInbox={openThreadInbox}
                     onOpenPrs={openPrs}
+                  />
+                  <HeldThreads
+                    held={snapshot.held}
+                    threadNames={threadNames}
+                    readable={readable}
+                    offerThreadIds={offerThreadIds}
+                    actions={actions}
+                    onOpenThreadInbox={openThreadInbox}
                   />
                   <WhereThreadsStand
                     groups={standing}
