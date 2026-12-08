@@ -268,7 +268,9 @@ jobs:
           ZIP: ${{ runner.temp }}/desktop-zip/${{ steps.zip.outputs.asset }}
         run: |
           set -euo pipefail
-          top="$(zipinfo -1 "$ZIP" | cut -d/ -f1 | sort -u)"
+          # Byte-wise: some bundle paths are not valid UTF-8 ("cut: stdin:
+          # Illegal byte sequence" on the runner's locale).
+          top="$(zipinfo -1 "$ZIP" | LC_ALL=C cut -d/ -f1 | LC_ALL=C sort -u)"
           if [[ "$top" != "bb.app" ]]; then
             echo "::error::expected bb.app/ as the zip's only top-level entry, got: ${top}"
             exit 1
