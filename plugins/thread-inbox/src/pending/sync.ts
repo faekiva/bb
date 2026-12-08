@@ -1,5 +1,6 @@
 import { errorMessage } from "../errors.js";
 import type { NewBlocker } from "../extraction/blocking.js";
+import { type ArchivedProbe, closeOpenItems } from "../lifecycle/archive.js";
 import type { InboxStore, Item, ItemPicker } from "../store/types.js";
 import {
   type PendingPicker,
@@ -19,6 +20,7 @@ export interface PickerSyncDeps {
   log: PickerSyncLogger;
   changed?: () => void;
   now?: () => Date;
+  archived?: ArchivedProbe;
 }
 
 export interface PickerOutcome {
@@ -69,6 +71,8 @@ export function createPickerSync(deps: PickerSyncDeps): PickerSync {
       outcome.failed = true;
       return outcome;
     }
+
+    if (await archivedNow(deps, threadId)) return outcome;
 
     const stored = (
       await deps.store.listItems({ threadId, status: "all" })
@@ -167,6 +171,13 @@ export function createPickerSync(deps: PickerSyncDeps): PickerSync {
     }
 
     if (outcome.created + outcome.updated + outcome.closed > 0) {
+      if (await archivedNow(deps, threadId)) {
+        outcome.closed += await closeOpenItems(
+          { store: deps.store, log: deps.log },
+          threadId,
+        );
+        outcome.newBlockers = [];
+      }
       deps.changed?.();
     }
     return outcome;
@@ -244,6 +255,15 @@ async function threadsWithPickerItems(
     );
     return [];
   }
+}
+
+function archivedNow(
+  deps: PickerSyncDeps,
+  threadId: string,
+): Promise<boolean> {
+  return deps.archived === undefined
+    ? Promise.resolve(false)
+    : deps.archived(threadId);
 }
 
 function normalizeQuestion(text: string): string {

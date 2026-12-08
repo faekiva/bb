@@ -28,6 +28,7 @@ interface Bench {
   settle(interaction: Record<string, unknown>): void;
   failList(fail: boolean): void;
   failRead(fail: boolean): void;
+  archivedWhen(probe: () => boolean): void;
 }
 
 function bench(): Bench {
@@ -36,6 +37,7 @@ function bench(): Bench {
   const settled = new Map<string, unknown>();
   let listFails = false;
   let readFails = false;
+  let archivedProbe: () => boolean = () => false;
   const warnings: string[] = [];
 
   const source: PickerSource = {
@@ -64,6 +66,7 @@ function bench(): Bench {
       },
     },
     now: clock.now,
+    archived: async () => archivedProbe(),
   });
 
   return {
@@ -89,6 +92,9 @@ function bench(): Bench {
     },
     failRead(fail) {
       readFails = fail;
+    },
+    archivedWhen(probe) {
+      archivedProbe = probe;
     },
   };
 }
@@ -494,5 +500,43 @@ describe("given a question whose picker was already answered", () => {
         (event) => event.kind === "item-reopened",
       ),
     ).toEqual([]);
+  });
+});
+
+describe("given a thread that is archived when its picker is read", () => {
+  it("then the sync records nothing and announces nothing", async () => {
+    const b = bench();
+    b.setPending([DATABASE_QUESTION]);
+    b.archivedWhen(() => true);
+
+    const outcome = await b.sync.sync("thr-1");
+
+    expect(outcome).toMatchObject({ created: 0, updated: 0, closed: 0 });
+    expect(outcome.newBlockers).toEqual([]);
+    expect(await openItems(b.store)).toEqual([]);
+    expect(await b.store.listEvents({})).toEqual([]);
+  });
+});
+
+describe("given a thread archived while its picker was being reconciled", () => {
+  it("then the Ask the pass wrote is closed as archived", async () => {
+    const b = bench();
+    b.setPending([DATABASE_QUESTION]);
+    let probes = 0;
+    b.archivedWhen(() => {
+      probes += 1;
+      return probes > 1;
+    });
+
+    const outcome = await b.sync.sync("thr-1");
+
+    expect(outcome.created).toBe(1);
+    expect(outcome.closed).toBe(1);
+    expect(outcome.newBlockers).toEqual([]);
+    const [item] = await openItems(b.store);
+    expect(item).toMatchObject({
+      status: "closed",
+      closure: { how: "archived", evidence: "thread archived" },
+    });
   });
 });
