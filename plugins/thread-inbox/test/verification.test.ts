@@ -739,3 +739,86 @@ describe("given a claim a killed process left verifying", () => {
     expect((await bench.store.getItem(closed.id))?.status).toBe("closed");
   });
 });
+
+describe("given a claim rewritten while its check is failing", () => {
+  it("then the failure is dropped instead of becoming the new claim's evidence", async () => {
+    const bench = createBench([new Error("provider overloaded")]);
+    const item = await bench.claim({ kind: "ask", blocking: true });
+    await bench.store.updateItem(item.id, { notifyPending: true });
+    bench.hooks.onCheck = async () => {
+      await bench.store.updateItem(item.id, {
+        premise: "the staging health URL is slow now",
+        verification: "unverified",
+      });
+    };
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toEqual({
+      claims: 1,
+      verified: 0,
+      dismissed: 0,
+      failed: 0,
+      skipped: 1,
+    });
+    const rewritten = await bench.store.getItem(item.id);
+    expect(rewritten).toMatchObject({
+      status: "open",
+      verification: "unverified",
+      premise: "the staging health URL is slow now",
+    });
+    expect(rewritten?.verificationEvidence).toBeUndefined();
+    expect(await bench.store.listEvents()).toEqual([]);
+    expect(bench.pushed).toEqual([]);
+    expect(bench.warnings.join("\n")).toContain(
+      "finished after the claim changed",
+    );
+    expect(bench.warnings.join("\n")).not.toContain("provider overloaded");
+  });
+
+  it("then a spent window on the old claim leaves no stop evidence on the new one", async () => {
+    const bench = createBench([
+      new VerifierTimeoutError({
+        timeoutMs: 600_000,
+        partial: "the page was still loading",
+        retryPending: false,
+      }),
+    ]);
+    const item = await bench.claim({ kind: "ask", blocking: true });
+    await bench.store.updateItem(item.id, { notifyPending: true });
+    bench.hooks.onCheck = async () => {
+      await bench.store.updateItem(item.id, {
+        premise: "the staging health URL is slow now",
+        verification: "unverified",
+      });
+    };
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toMatchObject({ failed: 0, skipped: 1 });
+    const rewritten = await bench.store.getItem(item.id);
+    expect(rewritten?.verification).toBe("unverified");
+    expect(rewritten?.verificationEvidence).toBeUndefined();
+    expect(bench.pushed).toEqual([]);
+    expect(bench.warnings.join("\n")).not.toContain("still working after");
+  });
+
+  it("then a claim that was settled by hand before the failure lands keeps its own state", async () => {
+    const bench = createBench([new Error("the host went away")]);
+    const item = await bench.claim();
+    bench.hooks.onCheck = async () => {
+      await bench.store.closeItem(item.id, { how: "handled" });
+    };
+
+    const report = await bench.verifier.verifyPending();
+
+    expect(report).toMatchObject({ failed: 0, skipped: 1 });
+    const settled = await bench.store.getItem(item.id);
+    expect(settled).toMatchObject({
+      status: "closed",
+      closure: { how: "handled" },
+    });
+    expect(settled?.verification).toBe("unverified");
+    expect(bench.pushed).toEqual([]);
+  });
+});
