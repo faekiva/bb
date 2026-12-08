@@ -8,10 +8,12 @@ import {
 } from "./prompt.js";
 import type { ClaimVerdict } from "./verdict.js";
 import { parseVerdict } from "./verdict.js";
+import { isVerifierTimeout } from "./threads.js";
 import type { VerifierThreads } from "./threads.js";
 
 const DEFAULT_MAX_ATTEMPTS = 2;
 const DEFAULT_CONCURRENCY = 3;
+const MAX_EVIDENCE_CHARS = 400;
 
 export interface VerificationLogger {
   warn(message: string): void;
@@ -132,6 +134,12 @@ export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
         prompt: buildVerificationPrompt({ item }),
       });
     } catch (error: unknown) {
+      if (isVerifierTimeout(error) && !error.retryPending) {
+        return fail(key, item, error.message, {
+          evidence: clampEvidence(error.message),
+          terminal: true,
+        });
+      }
       return fail(key, item, errorMessage(error));
     }
 
@@ -150,12 +158,18 @@ export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
     key: string,
     item: Item,
     reason: string,
+    options: { evidence?: string; terminal?: boolean } = {},
   ): Promise<ClaimCheckOutcome> => {
-    attempts.set(key, (attempts.get(key) ?? 0) + 1);
+    attempts.set(
+      key,
+      options.terminal === true
+        ? Math.max(1, maxAttempts)
+        : (attempts.get(key) ?? 0) + 1,
+    );
     await deps.store
       .updateItem(item.id, {
         verification: "unverified",
-        verificationEvidence: null,
+        verificationEvidence: options.evidence ?? null,
       })
       .catch(() => undefined);
     deps.log.warn(`premise check for ${item.id} in ${item.threadId}: ${reason}`);
@@ -224,6 +238,12 @@ export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
       });
     },
   };
+}
+
+function clampEvidence(evidence: string): string {
+  return evidence.length <= MAX_EVIDENCE_CHARS
+    ? evidence
+    : `${evidence.slice(0, MAX_EVIDENCE_CHARS - 1)}…`;
 }
 
 function dismissalReason(verdict: ClaimVerdict): string {
