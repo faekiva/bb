@@ -33,7 +33,14 @@ export const storeInspectionSchema = z.object({
 });
 export type StoreInspection = z.infer<typeof storeInspectionSchema>;
 
+export const workspacePresenceSchema = z.object({
+  present: z.boolean(),
+  reason: z.string().min(1).nullable(),
+});
+export type WorkspacePresence = z.infer<typeof workspacePresenceSchema>;
+
 export const inspectOutputSchema = z.object({
+  workspace: workspacePresenceSchema,
   repo: filingRepoInspectionSchema.nullable(),
   substrate: substrateInspectionSchema.nullable(),
   store: storeInspectionSchema,
