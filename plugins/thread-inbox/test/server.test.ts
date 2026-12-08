@@ -116,7 +116,7 @@ describe("given a plugin loaded into a fake bb host", () => {
 
     const events = eventsOf(
       await harness.behavior.callRpc("changelog_list", {}),
-    );
+    ).filter((event) => event.kind !== "item-created");
     expect(events).toEqual([
       expect.objectContaining({
         kind: "item-closed",
@@ -257,8 +257,17 @@ describe("given a plugin loaded into a fake bb host", () => {
       itemsOf(await harness.behavior.callRpc("items_list", {})),
     ).toHaveLength(6);
     expect(
-      eventsOf(await harness.behavior.callRpc("changelog_list", {})),
-    ).toEqual([]);
+      eventsOf(await harness.behavior.callRpc("changelog_list", {})).map(
+        (event) => event.kind,
+      ),
+    ).toEqual([
+      "item-created",
+      "item-created",
+      "item-created",
+      "item-created",
+      "item-created",
+      "item-created",
+    ]);
   });
 
   it("then a thread open in a connected window extracts on the focused model and every other thread on the flex model", async () => {
@@ -486,7 +495,9 @@ describe("given an open Ask with recommended answers", () => {
     ]);
     expect(host.harness.inspection.sdk.callsTo("threads.fork")).toEqual([]);
     expect(
-      eventsOf(await host.harness.behavior.callRpc("changelog_list", {})),
+      eventsOf(await host.harness.behavior.callRpc("changelog_list", {})).filter(
+        (event) => event.kind === "answer-sent",
+      ),
     ).toEqual([
       expect.objectContaining({
         kind: "answer-sent",
@@ -524,7 +535,9 @@ describe("given an open Ask with recommended answers", () => {
     expect(host.harness.inspection.sdk.callsTo("threads.send")).toEqual([]);
     expect(host.harness.inspection.sdk.callsTo("threads.fork")).toEqual([]);
     expect(
-      eventsOf(await host.harness.behavior.callRpc("changelog_list", {})),
+      eventsOf(
+        await host.harness.behavior.callRpc("changelog_list", {}),
+      ).filter((event) => event.kind !== "item-created"),
     ).toEqual([]);
     expect(await host.harness.behavior.callRpc("answers_pending", {})).toEqual({
       answers: [],
@@ -554,7 +567,9 @@ describe("given an open Ask with recommended answers", () => {
       ],
     ]);
     expect(
-      eventsOf(await host.harness.behavior.callRpc("changelog_list", {})),
+      eventsOf(await host.harness.behavior.callRpc("changelog_list", {})).filter(
+        (event) => event.kind === "child-started",
+      ),
     ).toEqual([
       expect.objectContaining({
         kind: "child-started",
