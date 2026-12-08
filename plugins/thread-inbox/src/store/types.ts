@@ -149,6 +149,7 @@ export type ItemClosureInput = z.infer<typeof itemClosureInputSchema>;
 export const CHANGELOG_KINDS = [
   "answer-sent",
   "child-started",
+  "item-created",
   "item-closed",
   "item-reopened",
   "thread-archived",
@@ -172,6 +173,17 @@ export const changelogEventSchema = z.object({
   reason: z.string().min(1),
 });
 export type ChangelogEvent = z.infer<typeof changelogEventSchema>;
+
+export const ITEM_CREATED_REASON_CHARS = 160;
+
+export function itemCreatedReason(
+  item: Pick<Item, "kind" | "text">,
+): string {
+  const line = `${item.kind}: ${item.text.trim().replace(/\s+/gu, " ")}`;
+  return line.length <= ITEM_CREATED_REASON_CHARS
+    ? line
+    : `${line.slice(0, ITEM_CREATED_REASON_CHARS - 1)}…`;
+}
 
 export const newChangelogEventSchema = z.object({
   kind: changelogKindSchema,

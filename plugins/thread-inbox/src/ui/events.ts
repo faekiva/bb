@@ -1,8 +1,9 @@
 import type { InboxEvent } from "./types.js";
 
-export const EVENT_LABELS = {
+const KNOWN_EVENT_LABELS = {
   "answer-sent": "Answer sent",
   "child-started": "Child started",
+  "item-created": "Item created",
   "item-closed": "Item closed",
   "item-reopened": "Item reopened",
   "thread-archived": "Thread archived",
@@ -12,7 +13,18 @@ export const EVENT_LABELS = {
   "thread-nudged": "Nudge sent",
   "find-filed": "Find filed",
   "pr-merged": "Pull request merged",
-} as const satisfies Record<InboxEvent["kind"], string>;
+} as const satisfies Partial<Record<InboxEvent["kind"], string>>;
+
+export const EVENT_LABELS = KNOWN_EVENT_LABELS;
+
+export function eventLabel(kind: InboxEvent["kind"]): string {
+  const known = (KNOWN_EVENT_LABELS as Partial<Record<string, string>>)[kind];
+  if (known !== undefined) return known;
+  return kind
+    .split("-")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
 
 export function formatWhen(iso: string, now: number = Date.now()): string {
   const then = Date.parse(iso);
