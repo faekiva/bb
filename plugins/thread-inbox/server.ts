@@ -20,6 +20,7 @@ import {
 } from "./src/lifecycle/archive.js";
 import { createBackfill } from "./src/lifecycle/backfill.js";
 import { createIdleHandler, isInboxThread } from "./src/lifecycle/idle.js";
+import { createThreadQueue } from "./src/lifecycle/queue.js";
 import { createThreadModelClient } from "./src/model/client.js";
 import { announceBlockers } from "./src/notifications/announce.js";
 import { parsePicker } from "./src/pending/picker.js";
@@ -79,11 +80,25 @@ export default async function plugin(bb: BbPluginApi) {
 
   const notifications = createPushNotifier(bb);
   const threadTitles = createSdkThreadTitles(bb);
+  const threadQueue = createThreadQueue();
+
+  const archivedThread = async (threadId: string): Promise<boolean> => {
+    try {
+      const thread = await bb.sdk.threads.get({ threadId });
+      return thread.archivedAt !== null;
+    } catch (error: unknown) {
+      bb.log.warn(
+        `thread-inbox could not re-read whether ${threadId} is archived: ${errorMessage(error)}`,
+      );
+      return false;
+    }
+  };
 
   const pickers = createPickerSync({
     store,
     source: createSdkPickerSource(bb),
     log: bb.log,
+    archived: archivedThread,
     changed: () => {
       bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
     },
@@ -124,6 +139,7 @@ export default async function plugin(bb: BbPluginApi) {
     focus,
     models: () => readExtractionModels(settings),
     log: bb.log,
+    archived: archivedThread,
   };
 
   const verification = createClaimVerifier({
@@ -152,6 +168,7 @@ export default async function plugin(bb: BbPluginApi) {
     verification,
     pickers,
     log: bb.log,
+    queue: threadQueue,
   });
 
   const filingHost = createFilingHostClient(bb);
@@ -324,17 +341,21 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   bb.events.on("thread.archived", async ({ thread }) => {
-    await closeItemsForArchivedThread(
-      { store, log: bb.log },
-      { id: thread.id, title: thread.title },
+    await threadQueue.run(thread.id, () =>
+      closeItemsForArchivedThread(
+        { store, log: bb.log },
+        { id: thread.id, title: thread.title },
+      ),
     );
     bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
   });
 
   bb.events.on("thread.unarchived", async ({ thread }) => {
-    await reopenItemsForUnarchivedThread(
-      { store, log: bb.log },
-      { id: thread.id, title: thread.title },
+    await threadQueue.run(thread.id, () =>
+      reopenItemsForUnarchivedThread(
+        { store, log: bb.log },
+        { id: thread.id, title: thread.title },
+      ),
     );
     bb.realtime.publish(INBOX_CHANNEL, { changed: "items" });
   });
