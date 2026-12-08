@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { BACKFILL_MARKER } from "../src/store/kv.js";
 import {
   disposeHosts,
   heldReply,
@@ -48,8 +49,13 @@ function extractionPrompts(fixture: Fixture): string[] {
   return fixture.prompts.filter((prompt) => prompt.includes(EXTRACTION_MARKER));
 }
 
+async function markBackfilled(fixture: Fixture): Promise<Fixture> {
+  await fixture.bb.storage.kv.set(BACKFILL_MARKER, true);
+  return fixture;
+}
+
 async function loaded(): Promise<Fixture> {
-  const fixture = await load(specs(), markedModel);
+  const fixture = await markBackfilled(await load(specs(), markedModel));
   await fixture.store.createItem({
     threadId: IDS.read,
     kind: "status",
@@ -112,7 +118,7 @@ describe("given an open thread nobody ever read", () => {
     expect(extractionPrompts(fixture)).toEqual([]);
   });
 
-  it("then the catch-up waits for the install backfill before it reads anything", async () => {
+  it("then the startup service waits for the install backfill before it reads anything", async () => {
     const fixture = await load(specs(), markedModel);
 
     const service = fixture.harness.behavior.runService("extraction-catch-up");
@@ -120,5 +126,44 @@ describe("given an open thread nobody ever read", () => {
 
     expect(await fixture.items({ threadId: IDS.unread })).toEqual([]);
     expect(extractionPrompts(fixture)).toEqual([]);
+  });
+
+  it("then the twenty-minute schedule waits for the backfill too", async () => {
+    const fixture = await load(specs(), markedModel);
+
+    await fixture.harness.behavior.runSchedule("extraction-catch-up");
+
+    expect(await fixture.items({ threadId: IDS.unread })).toEqual([]);
+    expect(extractionPrompts(fixture)).toEqual([]);
+  });
+});
+
+describe("given a thread whose only history is a closed picker Ask", () => {
+  it("then the catch-up still reads it and the hold goes away", async () => {
+    const fixture = await markBackfilled(await load(specs(), markedModel));
+    const picked = await fixture.store.createItem({
+      threadId: IDS.unread,
+      kind: "ask",
+      text: "Which CI runner do you want?",
+      picker: { interactionId: "interaction-1", questionId: "question-1" },
+    });
+    await fixture.store.closeItem(picked.id, { how: "answered" });
+    await fixture.runSweep();
+
+    const before = (await fixture.sweepState()).held.find(
+      (entry) => entry.threadId === IDS.unread,
+    );
+    expect(before?.code).toBe("not-extracted");
+
+    await fixture.harness.behavior.runSchedule("extraction-catch-up");
+
+    expect(
+      (await fixture.items({ threadId: IDS.unread }))
+        .map((item) => `${item.kind}:${item.status}`)
+        .sort(),
+    ).toEqual(["ask:closed", "status:open"]);
+    expect(
+      (await fixture.sweepState()).held.map((entry) => entry.threadId),
+    ).not.toContain(IDS.unread);
   });
 });
