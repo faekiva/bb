@@ -1,4 +1,4 @@
-import { KIND_LABELS, KIND_ORDER } from "./kinds.js";
+import { INBOX_KIND_ORDER, KIND_LABELS } from "./kinds.js";
 import type {
   InboxItem,
   InboxThread,
@@ -8,11 +8,13 @@ import type {
 
 export type ThreadIndex = ReadonlyMap<string, InboxThread>;
 type ChildIndex = ReadonlyMap<string, readonly InboxThread[]>;
+type ItemRows = ReadonlyMap<string, readonly InboxItem[]>;
 
 export interface KindGroup {
   kind: ItemKind;
   label: string;
-  items: readonly InboxItem[];
+  nodes: readonly ThreadItems[];
+  count: number;
 }
 
 export interface ThreadNode {
@@ -23,7 +25,15 @@ export interface ThreadNode {
 export interface ThreadItems {
   thread: InboxThread;
   items: readonly InboxItem[];
+  status: string | null;
+  count: number;
   children: readonly ThreadItems[];
+}
+
+export interface StatusGroup {
+  thread: InboxThread;
+  status: string;
+  count: number;
 }
 
 export interface ShelvedGroup {
@@ -40,22 +50,74 @@ export interface SidebarThread {
 export interface VerificationBadge {
   label: string;
   icon: string;
+  note: string;
 }
 
-const VERIFICATION_BADGES: Record<VerificationState, VerificationBadge> = {
-  unverified: { label: "Unverified", icon: "CircleQuestion" },
-  verifying: { label: "Verifying", icon: "Loading" },
-  verified: { label: "Verified", icon: "CircleCheck" },
-  refuted: { label: "Refuted", icon: "CircleX" },
+interface ItemFacts {
+  count: ReadonlyMap<string, number>;
+  status: ReadonlyMap<string, string>;
+}
+
+const THREAD_MENTION = /@thread:\s*thr_[A-Za-z0-9]+/g;
+
+const NOT_CHECKED: VerificationBadge = {
+  label: "Not checked yet",
+  icon: "CircleQuestion",
+  note: "No check has completed on this claim yet, or the check could not tell — that is not a finding that it is false.",
 };
 
+const UNSETTLED: VerificationBadge = {
+  label: "Check did not settle",
+  icon: "Clock",
+  note: "The check ran but did not settle — that is not a finding that the claim is false. Its record is on the row.",
+};
+
+const VERIFICATION_BADGES: Record<string, VerificationBadge> = {
+  unverified: NOT_CHECKED,
+  verifying: {
+    label: "Checking…",
+    icon: "Loading",
+    note: "A verifier is checking this claim now.",
+  },
+  verified: {
+    label: "Verified",
+    icon: "CircleCheck",
+    note: "A verifier confirmed this claim; its evidence is on the row.",
+  },
+  refuted: {
+    label: "Refuted",
+    icon: "CircleX",
+    note: "A verifier checked this claim and found it does not hold.",
+  },
+};
+
+export function readableTitle(title: string): string {
+  const cleaned = title
+    .replace(/^(?:continuing|continue)\s+from\s+/i, "")
+    .replace(/^(?:in|from|re)\s+(?=@thread:)/i, "")
+    .replace(THREAD_MENTION, "")
+    .replace(/\s+([,;:.])/g, "$1")
+    .replace(/^[\s,;:.\u2013\u2014-]+/, "")
+    .replace(/[\s,;:]+$/, "")
+    .replace(/\s+/g, " ")
+    .replace(/[.\u2026]+$/, "")
+    .trim();
+  return cleaned === "" ? title.trim() : cleaned;
+}
+
+export function readableThread(thread: InboxThread): InboxThread {
+  const title = readableTitle(thread.title);
+  return title === thread.title ? thread : { ...thread, title };
+}
+
 export function indexThreads(threads: readonly InboxThread[]): ThreadIndex {
-  return new Map(threads.map((thread) => [thread.id, thread]));
+  return new Map(threads.map((thread) => [thread.id, readableThread(thread)]));
 }
 
 function indexChildren(threads: readonly InboxThread[]): ChildIndex {
   const index = new Map<string, InboxThread[]>();
-  for (const thread of threads) {
+  for (const source of threads) {
+    const thread = readableThread(source);
     const parentId = thread.parentThreadId;
     if (parentId === null) continue;
     const siblings = index.get(parentId);
@@ -78,8 +140,11 @@ export function threadName(index: ThreadIndex, threadId: string): string {
 export function threadNameIndex(
   threads: readonly InboxThread[],
 ): ReadonlyMap<string, string> {
-  return new Map(threads.map((thread) => [thread.id, thread.title]));
+  return new Map(
+    threads.map((thread) => [thread.id, readableTitle(thread.title)]),
+  );
 }
+
 export function sortItems(items: readonly InboxItem[]): InboxItem[] {
   return [...items].sort((left, right) => {
     if (left.blocking !== right.blocking) return left.blocking ? -1 : 1;
@@ -87,12 +152,112 @@ export function sortItems(items: readonly InboxItem[]): InboxItem[] {
   });
 }
 
-export function groupByKind(items: readonly InboxItem[]): KindGroup[] {
-  return KIND_ORDER.map((kind) => ({
-    kind,
-    label: KIND_LABELS[kind],
-    items: sortItems(items.filter((item) => item.kind === kind)),
-  })).filter((group) => group.items.length > 0);
+export function waitingItems(items: readonly InboxItem[]): InboxItem[] {
+  return items.filter((item) => item.kind !== "status");
+}
+
+export function needsMe(item: InboxItem): boolean {
+  if (item.kind === "your-task") return true;
+  if (item.kind !== "ask") return false;
+  return item.blocking || item.answers.length > 0;
+}
+
+export function groupByKind(
+  items: readonly InboxItem[],
+  threads: readonly InboxThread[],
+): KindGroup[] {
+  const index = indexThreads(threads);
+  const children = indexChildren(threads);
+  const facts = itemFacts(items);
+  const occupancy = subtreeKinds(index, children, indexItems(items));
+  return INBOX_KIND_ORDER.map((kind) => {
+    const rows = indexItems(items.filter((item) => item.kind === kind));
+    const nodes = [...candidates(index, rows).values()]
+      .filter((thread) => occupies(occupancy, thread.id, kind))
+      .filter(
+        (thread) =>
+          thread.parentThreadId === null ||
+          !occupies(occupancy, thread.parentThreadId, kind),
+      )
+      .sort((left, right) => left.title.localeCompare(right.title))
+      .map((thread) =>
+        buildThreadItems({
+          children,
+          rows,
+          facts,
+          thread,
+          seen: new Set(),
+        }),
+      )
+      .map(pruneThreadItems)
+      .filter((node): node is ThreadItems => node !== null);
+    return {
+      kind,
+      label: KIND_LABELS[kind],
+      nodes,
+      count: nodes.reduce((sum, node) => sum + node.count, 0),
+    };
+  }).filter((group) => group.nodes.length > 0);
+}
+
+function candidates(
+  index: ThreadIndex,
+  rows: ItemRows,
+): ReadonlyMap<string, InboxThread> {
+  const known = new Map<string, InboxThread>(index);
+  for (const threadId of rows.keys()) {
+    if (known.has(threadId)) continue;
+    known.set(threadId, {
+      id: threadId,
+      title: threadId,
+      parentThreadId: null,
+      shelved: false,
+    });
+  }
+  return known;
+}
+
+function subtreeKinds(
+  index: ThreadIndex,
+  children: ChildIndex,
+  rows: ItemRows,
+): ReadonlyMap<string, ReadonlySet<ItemKind>> {
+  const kindsByThread = new Map<string, ReadonlySet<ItemKind>>();
+  const own = (threadId: string): ItemKind[] =>
+    (rows.get(threadId) ?? []).map((item) => item.kind);
+  const walk = (thread: InboxThread, seen: ReadonlySet<string>): Set<ItemKind> => {
+    const kinds = new Set<ItemKind>(own(thread.id));
+    const visited = new Set(seen).add(thread.id);
+    for (const child of children.get(thread.id) ?? []) {
+      if (visited.has(child.id)) continue;
+      for (const kind of walk(child, visited)) kinds.add(kind);
+    }
+    kindsByThread.set(thread.id, kinds);
+    return kinds;
+  };
+  for (const thread of index.values()) {
+    const parentId = thread.parentThreadId;
+    if (parentId !== null && index.has(parentId)) continue;
+    if (kindsByThread.has(thread.id)) continue;
+    walk(thread, new Set());
+  }
+  for (const thread of index.values()) {
+    if (kindsByThread.has(thread.id)) continue;
+    walk(thread, new Set());
+  }
+  for (const threadId of rows.keys()) {
+    if (kindsByThread.has(threadId)) continue;
+    kindsByThread.set(threadId, new Set(own(threadId)));
+  }
+  return kindsByThread;
+}
+
+function occupies(
+  kindsByThread: ReadonlyMap<string, ReadonlySet<ItemKind>>,
+  threadId: string,
+  kind: ItemKind,
+): boolean {
+  return kindsByThread.get(threadId)?.has(kind) === true;
 }
 
 export function shelvedThreadIds(
@@ -117,7 +282,7 @@ export function shelvedGroups(
 ): ShelvedGroup[] {
   return threads
     .filter((thread) => thread.shelved)
-    .slice()
+    .map(readableThread)
     .sort((left, right) => left.title.localeCompare(right.title))
     .map((thread) => ({
       thread,
@@ -125,9 +290,31 @@ export function shelvedGroups(
     }));
 }
 
-function itemsOfThread(
+export function statusThreads(
+  threads: readonly InboxThread[],
   items: readonly InboxItem[],
-): ReadonlyMap<string, readonly InboxItem[]> {
+): StatusGroup[] {
+  const index = indexThreads(threads);
+  const statusRows = indexItems(
+    items.filter((item) => item.kind === "status"),
+  );
+  const waiting = indexItems(waitingItems(items));
+  return threads
+    .flatMap((source) => {
+      const status = statusLine(statusRows.get(source.id) ?? []);
+      if (source.shelved || status === null) return [];
+      return [
+        {
+          thread: index.get(source.id) ?? readableThread(source),
+          status,
+          count: (waiting.get(source.id) ?? []).length,
+        },
+      ];
+    })
+    .sort((left, right) => left.thread.title.localeCompare(right.thread.title));
+}
+
+function indexItems(items: readonly InboxItem[]): ItemRows {
   const byThread = new Map<string, InboxItem[]>();
   for (const item of items) {
     const found = byThread.get(item.threadId);
@@ -140,19 +327,55 @@ function itemsOfThread(
   return byThread;
 }
 
-function buildThreadItems(
-  children: ChildIndex,
-  byThread: ReadonlyMap<string, readonly InboxItem[]>,
-  thread: InboxThread,
-  seen: ReadonlySet<string>,
-): ThreadItems {
+function itemFacts(items: readonly InboxItem[]): ItemFacts {
+  const count = new Map<string, number>();
+  const statusRows = new Map<string, InboxItem[]>();
+  for (const item of items) {
+    if (item.kind === "status") {
+      statusRows.set(item.threadId, [
+        ...(statusRows.get(item.threadId) ?? []),
+        item,
+      ]);
+      continue;
+    }
+    count.set(item.threadId, (count.get(item.threadId) ?? 0) + 1);
+  }
+  const status = new Map<string, string>();
+  for (const [threadId, rows] of statusRows) {
+    const line = statusLine(rows);
+    if (line !== null) status.set(threadId, line);
+  }
+  return { count, status };
+}
+
+interface BuildInput {
+  children: ChildIndex;
+  rows: ItemRows;
+  facts: ItemFacts;
+  thread: InboxThread;
+  seen: ReadonlySet<string>;
+}
+
+function buildThreadItems({
+  children,
+  rows,
+  facts,
+  thread,
+  seen,
+}: BuildInput): ThreadItems {
   const visited = new Set(seen).add(thread.id);
+  const nodes = (children.get(thread.id) ?? [])
+    .filter((child) => !visited.has(child.id))
+    .map((child) =>
+      buildThreadItems({ children, rows, facts, thread: child, seen: visited }),
+    );
+  const items = sortItems(rows.get(thread.id) ?? []);
   return {
     thread,
-    items: sortItems(byThread.get(thread.id) ?? []),
-    children: (children.get(thread.id) ?? [])
-      .filter((child) => !visited.has(child.id))
-      .map((child) => buildThreadItems(children, byThread, child, visited)),
+    items,
+    status: facts.status.get(thread.id) ?? null,
+    count: items.length + nodes.reduce((sum, node) => sum + node.count, 0),
+    children: nodes,
   };
 }
 
@@ -161,7 +384,7 @@ function pruneThreadItems(node: ThreadItems): ThreadItems | null {
     .map(pruneThreadItems)
     .filter((child): child is ThreadItems => child !== null);
   if (node.items.length === 0 && children.length === 0) return null;
-  return { thread: node.thread, items: node.items, children };
+  return { ...node, children };
 }
 
 export function itemsByChild(
@@ -171,13 +394,23 @@ export function itemsByChild(
 ): ThreadItems | null {
   const root = indexThreads(threads).get(rootThreadId);
   if (root === undefined) return null;
-  const built = buildThreadItems(
-    indexChildren(threads),
-    itemsOfThread(items),
-    root,
-    new Set(),
+  const facts = itemFacts(items);
+  const built = buildThreadItems({
+    children: indexChildren(threads),
+    rows: indexItems(waitingItems(items)),
+    facts,
+    thread: root,
+    seen: new Set(),
+  });
+  return (
+    pruneThreadItems(built) ?? {
+      thread: root,
+      items: [],
+      status: facts.status.get(root.id) ?? null,
+      count: 0,
+      children: [],
+    }
   );
-  return pruneThreadItems(built) ?? { thread: root, items: [], children: [] };
 }
 
 export function threadTree(
@@ -205,7 +438,7 @@ export function threadForest(
 ): SidebarThread[] {
   const index = indexThreads(threads);
   const children = indexChildren(threads);
-  const byThread = itemsOfThread(items);
+  const byThread = indexItems(waitingItems(items));
   const build = (thread: InboxThread, seen: ReadonlySet<string>): SidebarThread => {
     const visited = new Set(seen).add(thread.id);
     const childNodes = (children.get(thread.id) ?? [])
@@ -221,10 +454,10 @@ export function threadForest(
     };
   };
   return threads
+    .map(readableThread)
     .filter(
       (thread) =>
-        thread.parentThreadId === null ||
-        !index.has(thread.parentThreadId),
+        thread.parentThreadId === null || !index.has(thread.parentThreadId),
     )
     .map((thread) => build(thread, new Set()))
     .filter((node) => node.count > 0)
@@ -242,5 +475,23 @@ export function verificationBadge(item: InboxItem): VerificationBadge | null {
   if (item.verification === "unverified" && item.premise === undefined) {
     return null;
   }
-  return VERIFICATION_BADGES[item.verification];
+  if (item.verification === "unverified" && verificationEvidence(item) !== null) {
+    return UNSETTLED;
+  }
+  const state: VerificationState = item.verification;
+  return VERIFICATION_BADGES[state] ?? NOT_CHECKED;
+}
+
+export function verificationEvidence(item: InboxItem): string | null {
+  const text = (item.verificationEvidence ?? "").trim();
+  return text === "" ? null : text;
+}
+
+export function verificationEvidenceLabel(
+  state: VerificationState,
+): string | null {
+  if (state === "unverified") return "The check did not settle:";
+  if (state === "verifying") return "The check so far:";
+  if (state === "refuted") return "What the check found:";
+  return null;
 }
