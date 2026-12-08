@@ -95,6 +95,16 @@ export async function runIn(
   }
 }
 
+export function checkedRunner(deps: FilingHostDeps): CommandRunner {
+  return (argv, options) =>
+    runIn(
+      deps,
+      options.cwd,
+      argv,
+      options.env === undefined ? {} : { env: options.env },
+    );
+}
+
 function tail(result: CommandResult): string {
   const text = result.stderr.trim() || result.stdout.trim();
   const line = text.split("\n").at(-1) ?? `exit ${String(result.code)}`;
