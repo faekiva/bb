@@ -8,6 +8,7 @@ import { announceBlockers } from "../notifications/announce.js";
 import type { BlockerDeliveryResult } from "../notifications/deliver.js";
 import type { PushNotifier } from "../notifications/types.js";
 import type { NewBlocker } from "../extraction/blocking.js";
+import { createThreadQueue, type ThreadQueue } from "./queue.js";
 import type { PickerOutcome, PickerSync } from "../pending/sync.js";
 
 export interface IdleThread {
@@ -35,6 +36,7 @@ export interface IdleHandlerDeps {
   notifications?: PushNotifier;
   verification?: VerificationLauncher;
   pickers?: PickerSync;
+  queue?: ThreadQueue;
 }
 
 export type IdleOutcome = ExtractionOutcome &
@@ -83,13 +85,17 @@ export function shouldExtract(
 }
 
 export function createIdleHandler(deps: IdleHandlerDeps): IdleHandler {
-  const queues = new Map<string, Promise<unknown>>();
+  const queue = deps.queue ?? createThreadQueue();
 
   const announce = async (
     thread: IdleThread,
     blockers: readonly NewBlocker[],
   ): Promise<BlockerDeliveryResult> => {
     if (blockers.length === 0) return EMPTY_DELIVERY;
+    const archived = deps.extraction.archived;
+    if (archived !== undefined && (await archived(thread.id))) {
+      return EMPTY_DELIVERY;
+    }
     return announceBlockers(
       {
         store: deps.extraction.store,
@@ -158,15 +164,5 @@ export function createIdleHandler(deps: IdleHandlerDeps): IdleHandler {
     }
   };
 
-  return (event) => {
-    const previous = queues.get(event.thread.id) ?? Promise.resolve();
-    const next = previous.then(
-      () => run(event),
-      () => run(event),
-    );
-    queues.set(event.thread.id, next);
-    return next.finally(() => {
-      if (queues.get(event.thread.id) === next) queues.delete(event.thread.id);
-    });
-  };
+  return (event) => queue.run(event.thread.id, () => run(event));
 }

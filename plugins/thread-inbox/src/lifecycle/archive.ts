@@ -11,11 +11,13 @@ export interface ArchivedThread {
   title?: string | null;
 }
 
-export async function closeItemsForArchivedThread(
+export type ArchivedProbe = (threadId: string) => Promise<boolean>;
+
+export async function closeOpenItems(
   deps: ArchiveDeps,
-  thread: ArchivedThread,
+  threadId: string,
 ): Promise<number> {
-  const open = await deps.store.listItems({ threadId: thread.id });
+  const open = await deps.store.listItems({ threadId });
   let closed = 0;
 
   for (const item of open) {
@@ -27,10 +29,18 @@ export async function closeItemsForArchivedThread(
       closed += 1;
     } catch (error: unknown) {
       deps.log?.warn(
-        `archiving ${thread.id}: could not close item ${item.id}: ${errorMessage(error)}`,
+        `archiving ${threadId}: could not close item ${item.id}: ${errorMessage(error)}`,
       );
     }
   }
+  return closed;
+}
+
+export async function closeItemsForArchivedThread(
+  deps: ArchiveDeps,
+  thread: ArchivedThread,
+): Promise<number> {
+  const closed = await closeOpenItems(deps, thread.id);
 
   await deps.store.appendEvent({
     kind: "thread-archived",
