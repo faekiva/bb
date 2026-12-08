@@ -307,6 +307,15 @@ describe("given claims a verifier has not settled, is checking, confirmed and re
         verification: "unverified",
       }),
       item({
+        id: "i-timed-out",
+        threadId: "thr-migration",
+        kind: "find",
+        text: "The nightly backup leaves a lock behind.",
+        premise: "the nightly backup leaves a lock behind",
+        verification: "unverified",
+        verificationEvidence: "The verifier thread did not finish within 120s.",
+      }),
+      item({
         id: "i-checking",
         threadId: "thr-migration",
         kind: "find",
@@ -371,6 +380,30 @@ describe("given claims a verifier has not settled, is checking, confirmed and re
     );
     expect(refuted?.textContent).toBe("Refuted");
     expect(within(finds).getAllByText("Refuted")).toHaveLength(1);
+    slot.unmount();
+  });
+
+  it("then a check that timed out shows its record as an unsettled check, never as suspicion of the claim", async () => {
+    const { slot } = renderPanel(data);
+    showEverything(slot);
+
+    await slot.findByText("The nightly backup leaves a lock behind.");
+    const row = rowOf(slot, "i-timed-out");
+
+    const badge = row.querySelector('[data-verification="unverified"]');
+    expect(badge?.textContent).toBe("Check did not settle");
+    expect(badge?.getAttribute("title")).toContain(
+      "not a finding that the claim is false",
+    );
+
+    const evidence = row.querySelector("[data-verification-evidence]");
+    expect(evidence?.getAttribute("data-verification-evidence-state")).toBe(
+      "unverified",
+    );
+    expect(evidence?.textContent).toBe(
+      "The check did not settle: The verifier thread did not finish within 120s.",
+    );
+    expect(within(row).queryByText("Refuted")).toBeNull();
     slot.unmount();
   });
 });
