@@ -8,7 +8,7 @@ import {
 } from "./prompt.js";
 import type { ClaimVerdict } from "./verdict.js";
 import { parseVerdict } from "./verdict.js";
-import { isVerifierTimeout } from "./threads.js";
+import { isVerifierTimeout, windowText } from "./threads.js";
 import type { VerifierThreads } from "./threads.js";
 
 const DEFAULT_MAX_ATTEMPTS = 2;
@@ -28,6 +28,7 @@ export interface ClaimVerifierDeps {
   shelved?: () => Promise<ReadonlySet<string>>;
   maxAttempts?: number;
   concurrency?: number;
+  now?: () => number;
 }
 
 export type ClaimCheckOutcome = "verified" | "dismissed" | "failed" | "skipped";
@@ -40,20 +41,35 @@ export interface VerificationReport {
   skipped: number;
 }
 
+export interface StalledVerifications {
+  reset: number;
+  kept: number;
+}
+
 export interface ClaimVerifier {
   verifyPending(): Promise<VerificationReport>;
+  recoverStalled(): Promise<StalledVerifications>;
   start(): void;
 }
 
 export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
   const maxAttempts = deps.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
   const concurrency = deps.concurrency ?? DEFAULT_CONCURRENCY;
+  const now = deps.now ?? Date.now;
   const inFlight = new Set<string>();
   const attempts = new Map<string, number>();
 
   const announce = (): void => {
     deps.changed?.();
   };
+
+  const abandonedAfterMs = (): number =>
+    Math.max(1, deps.threads.timeoutMs) * Math.max(1, maxAttempts);
+
+  const abandonedEvidence = (afterMs: number): string =>
+    clampEvidence(
+      `a previous run stopped while it was checking this, so the check was abandoned after ${windowText(afterMs)}`,
+    );
 
   const parked = async (threadId: string): Promise<boolean> => {
     if (deps.shelved === undefined) return false;
@@ -230,8 +246,43 @@ export function createClaimVerifier(deps: ClaimVerifierDeps): ClaimVerifier {
     return report;
   };
 
+  const recoverStalled = async (): Promise<StalledVerifications> => {
+    const report: StalledVerifications = { reset: 0, kept: 0 };
+    const afterMs = abandonedAfterMs();
+    const at = now();
+    const open = await deps.store.listItems({ status: "open" });
+    for (const item of open) {
+      if (item.verification !== "verifying") continue;
+      const startedAt = Date.parse(item.updatedAt);
+      const age = Number.isNaN(startedAt)
+        ? Number.POSITIVE_INFINITY
+        : at - startedAt;
+      if (age < afterMs) {
+        report.kept += 1;
+        continue;
+      }
+      const resettable = await deps.store
+        .updateItem(item.id, {
+          verification: "unverified",
+          verificationEvidence: abandonedEvidence(afterMs),
+        })
+        .then(() => true)
+        .catch(() => false);
+      if (!resettable) continue;
+      report.reset += 1;
+    }
+    if (report.reset > 0) {
+      deps.log.warn(
+        `premise checks: ${String(report.reset)} claim${report.reset === 1 ? "" : "s"} a previous run left checking went back to unverified`,
+      );
+      announce();
+    }
+    return report;
+  };
+
   return {
     verifyPending,
+    recoverStalled,
     start() {
       void verifyPending().catch((error: unknown) => {
         deps.log.warn(`premise checks failed: ${errorMessage(error)}`);
