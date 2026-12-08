@@ -325,6 +325,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   const runCatchUp = async (): Promise<void> => {
     try {
+      if (!(await hasRunBackfill(bb))) return;
       await catchUpUnextracted();
     } catch (error: unknown) {
       bb.log.warn(
@@ -441,6 +442,7 @@ export default async function plugin(bb: BbPluginApi) {
     source: createSdkThreadSource(bb, bb.pluginId),
     extraction,
     pickers,
+    queue: threadQueue,
     verification,
     log: bb.log,
   });
@@ -464,7 +466,6 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.background.service("extraction-catch-up", {
     async start() {
-      if (!(await hasRunBackfill(bb))) return;
       await runCatchUp();
     },
   });
