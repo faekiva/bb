@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
+  applyItemPatch,
   type ChangelogEvent,
   type ChangelogQuery,
   changelogEventSchema,
@@ -9,6 +10,7 @@ import {
   type Item,
   type ItemClosureInput,
   itemClosureInputSchema,
+  itemCreatedReason,
   type ItemPatch,
   itemPatchSchema,
   type ItemQuery,
@@ -270,8 +272,16 @@ export function createPluginStorageStore(
         updatedAt: at,
         lastSeenAt: at,
       });
-      db.prepare(INSERT_ITEM).run(...itemParams(item));
-      return item;
+      return inTransaction(() => {
+        db.prepare(INSERT_ITEM).run(...itemParams(item));
+        insertEvent({
+          kind: "item-created",
+          threadId: item.threadId,
+          itemId: item.id,
+          reason: itemCreatedReason(item),
+        });
+        return item;
+      });
     },
 
     async getItem(id: string): Promise<Item | undefined> {
@@ -311,11 +321,7 @@ export function createPluginStorageStore(
     async updateItem(id: string, patch: ItemPatch): Promise<Item> {
       const parsed = itemPatchSchema.parse(patch);
       const current = requireItem(id);
-      const updated = itemSchema.parse({
-        ...current,
-        ...parsed,
-        updatedAt: now().toISOString(),
-      });
+      const updated = applyItemPatch(current, parsed, now().toISOString());
       db.prepare(UPDATE_ITEM).run(...itemParams(updated).slice(1), id);
       return updated;
     },

@@ -9,6 +9,11 @@ import type {
 } from "../store/types.js";
 import { type NewBlocker, isBlockingItemKind } from "./blocking.js";
 import { buildExtractionPrompt } from "./prompt.js";
+import {
+  recentlyClosed,
+  reopenReason,
+  restatedClosedItem,
+} from "./recent.js";
 import { type ExtractedItem, parseExtractionOutput } from "./schema.js";
 
 export interface ExtractionLogger {
@@ -37,6 +42,8 @@ export interface ExtractionOutcome {
   created: number;
   updated: number;
   closed: number;
+  reopened: number;
+  restated: number;
   carriedOver: number;
   dropped: number;
   newBlockers: NewBlocker[];
@@ -54,6 +61,8 @@ export async function extractThreadItems(
     created: 0,
     updated: 0,
     closed: 0,
+    reopened: 0,
+    restated: 0,
     carriedOver: 0,
     dropped: 0,
     newBlockers: [],
@@ -62,7 +71,13 @@ export async function extractThreadItems(
   const text = reply.trim();
   if (text === "") return outcome;
 
-  const openItems = await deps.store.listItems({ threadId: target.id });
+  const now = (deps.now ?? (() => new Date()))();
+  const threadItems = await deps.store.listItems({
+    threadId: target.id,
+    status: "all",
+  });
+  const openItems = threadItems.filter((item) => item.status === "open");
+  const recentClosed = recentlyClosed(threadItems, { now });
   const pickerItems = openItems.filter((item) => item.picker !== undefined);
   const pickerIds = new Set(pickerItems.map((item) => item.id));
   const pickerTexts = new Set(pickerItems.map((item) => normalize(item.text)));
@@ -80,6 +95,7 @@ export async function extractThreadItems(
       thread: { id: target.id, title: target.title ?? null },
       reply: text,
       openItems,
+      recentlyClosed: recentClosed,
     }),
   });
 
@@ -98,7 +114,7 @@ export async function extractThreadItems(
     );
   }
 
-  const at = (deps.now ?? (() => new Date()))().toISOString();
+  const at = now.toISOString();
   const openById = new Map(ownItems.map((item) => [item.id, item]));
   const closedNow = new Set<string>();
   const touched = new Set<string>();
@@ -135,6 +151,12 @@ export async function extractThreadItems(
     outcome.closed += 1;
   }
 
+  const closedThisRun = (): Item[] =>
+    [...closedNow].flatMap((id) => {
+      const item = openById.get(id);
+      return item === undefined ? [] : [item];
+    });
+
   const statusIds = new Set<string>();
 
   for (const entry of singleStatus(parsed.items)) {
@@ -144,6 +166,29 @@ export async function extractThreadItems(
     }
     const rewritten = resolveTarget(entry, ownItems, openById, closedNow);
     if (rewritten === undefined) {
+      const restated = restatedClosedItem(
+        entry,
+        entry.kind === "status"
+          ? []
+          : [...closedThisRun(), ...recentClosed],
+      );
+      if (restated !== undefined) {
+        const reopened = await reopenRestated(
+          deps.store,
+          restated,
+          entry,
+          at,
+          closedNow,
+        );
+        if (reopened === undefined) {
+          outcome.restated += 1;
+          continue;
+        }
+        touched.add(reopened.id);
+        outcome.reopened += 1;
+        recordBlocker(reopened);
+        continue;
+      }
       const created = await deps.store.createItem(toNewItem(target.id, entry));
       outcome.created += 1;
       if (created.kind === "status") statusIds.add(created.id);
@@ -215,12 +260,33 @@ function resolveTarget(
     if (byId !== undefined && byId.kind === entry.kind) return byId;
   }
   const text = normalize(entry.text);
-  return openItems.find(
+  const sameText = openItems.find(
     (candidate) =>
       !closedNow.has(candidate.id) &&
       candidate.kind === entry.kind &&
       normalize(candidate.text) === text,
   );
+  if (sameText !== undefined) return sameText;
+  if (entry.kind !== "status") return undefined;
+  return openItems.find(
+    (candidate) => !closedNow.has(candidate.id) && candidate.kind === "status",
+  );
+}
+
+async function reopenRestated(
+  store: InboxStore,
+  restated: Item,
+  entry: ExtractedItem,
+  at: string,
+  closedNow: ReadonlySet<string>,
+): Promise<Item | undefined> {
+  if (entry.id !== restated.id) return undefined;
+  if (closedNow.has(restated.id)) return undefined;
+  const reopened = await store.reopenItem(
+    restated.id,
+    reopenReason(entry.text),
+  );
+  return store.updateItem(reopened.id, patchFor(entry, reopened, at));
 }
 
 function toNewItem(threadId: string, entry: ExtractedItem): NewItem {
@@ -245,6 +311,7 @@ function patchFor(entry: ExtractedItem, existing: Item, at: string): ItemPatch {
   if (entry.premise !== undefined) patch.premise = entry.premise;
   if (entry.premise !== undefined && entry.premise !== existing.premise) {
     patch.verification = "unverified";
+    patch.verificationEvidence = null;
   }
   return patch;
 }

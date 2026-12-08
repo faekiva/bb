@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  applyItemPatch,
   type ChangelogEvent,
   type ChangelogQuery,
   changelogEventSchema,
@@ -8,6 +9,7 @@ import {
   type Item,
   type ItemClosureInput,
   itemClosureInputSchema,
+  itemCreatedReason,
   type ItemPatch,
   itemPatchSchema,
   type ItemQuery,
@@ -65,6 +67,12 @@ export function createMemoryStore(deps: StoreDeps = {}): InboxStore {
         lastSeenAt: at,
       });
       items.push(item);
+      appendEvent({
+        kind: "item-created",
+        threadId: item.threadId,
+        itemId: item.id,
+        reason: itemCreatedReason(item),
+      });
       return clone(item);
     },
 
@@ -90,11 +98,7 @@ export function createMemoryStore(deps: StoreDeps = {}): InboxStore {
     async updateItem(id: string, patch: ItemPatch): Promise<Item> {
       const parsed = itemPatchSchema.parse(patch);
       const item = requireItem(id);
-      const updated = itemSchema.parse({
-        ...item,
-        ...parsed,
-        updatedAt: now().toISOString(),
-      });
+      const updated = applyItemPatch(item, parsed, now().toISOString());
       items[items.indexOf(item)] = updated;
       return clone(updated);
     },

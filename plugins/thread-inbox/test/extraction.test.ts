@@ -188,7 +188,7 @@ describe("given a reply whose fields disagree with the kinds", () => {
 });
 
 describe("given an item resting on a claim about the world", () => {
-  it("then a rewritten claim is unverified again", async () => {
+  it("then a rewritten claim is unverified again, without the old check's evidence", async () => {
     const bench = harness([]);
     const find = await bench.store.createItem({
       threadId: TARGET.id,
@@ -196,7 +196,10 @@ describe("given an item resting on a claim about the world", () => {
       text: "The deploy script fails on a clean checkout.",
       premise: "the deploy script crashes",
     });
-    await bench.store.updateItem(find.id, { verification: "verified" });
+    await bench.store.updateItem(find.id, {
+      verification: "verified",
+      verificationEvidence: "Ran the deploy script on a clean checkout: it crashed.",
+    });
     const model = createFakeModel([
       modelJson({
         items: [
@@ -217,6 +220,42 @@ describe("given an item resting on a claim about the world", () => {
       "the deploy script fails on a clean checkout",
     );
     expect(rewritten?.verification).toBe("unverified");
+    expect(rewritten?.verificationEvidence).toBeUndefined();
+    expect((await bench.store.getItem(find.id))?.verificationEvidence).toBeUndefined();
+  });
+
+  it("then a claim the reply restates keeps the evidence its check earned", async () => {
+    const bench = harness([]);
+    const find = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "find",
+      text: "The deploy script fails on a clean checkout.",
+      premise: "the deploy script crashes",
+    });
+    const evidence = "Ran the deploy script on a clean checkout: it crashed.";
+    await bench.store.updateItem(find.id, {
+      verification: "verified",
+      verificationEvidence: evidence,
+    });
+    const model = createFakeModel([
+      modelJson({
+        items: [
+          {
+            id: find.id,
+            kind: "find",
+            text: "The deploy script crashes on a clean checkout.",
+            premise: "the deploy script crashes",
+          },
+        ],
+      }),
+    ]);
+
+    await extractThreadItems({ ...bench.deps, model }, TARGET, "reply");
+
+    const rewritten = await bench.store.getItem(find.id);
+    expect(rewritten?.text).toBe("The deploy script crashes on a clean checkout.");
+    expect(rewritten?.verification).toBe("verified");
+    expect(rewritten?.verificationEvidence).toBe(evidence);
   });
 
   it("then a new claim starts unverified", async () => {
@@ -345,7 +384,9 @@ describe("given a reply that answers one open item and mentions nothing else", (
     expect(outcome.dropped).toBe(1);
     expect(outcome.closed).toBe(0);
     expect((await bench.store.getItem(open.id))?.status).toBe("open");
-    expect(await bench.store.listEvents()).toEqual([]);
+    expect(
+      (await bench.store.listEvents({ kinds: ["item-closed"] })),
+    ).toEqual([]);
   });
 
   it("then a closure naming an item that is not open changes nothing", async () => {
@@ -437,7 +478,7 @@ describe("given a thread whose status line moves on", () => {
     ]);
   });
 
-  it("then a later status retires the one before it", async () => {
+  it("then a later status rewrites the one before it in place", async () => {
     const bench = harness([
       modelJson({
         items: [{ kind: "status", text: "Migration is ready to run." }],
@@ -451,16 +492,79 @@ describe("given a thread whose status line moves on", () => {
 
     const outcome = await extractThreadItems(bench.deps, TARGET, "reply");
 
+    expect(outcome.created).toBe(0);
+    expect(outcome.updated).toBe(1);
+    expect(outcome.closed).toBe(0);
+    const same = await bench.store.getItem(before.id);
+    expect(same?.status).toBe("open");
+    expect(same?.text).toBe("Migration is ready to run.");
+    const open = await bench.store.listItems({ kinds: ["status"] });
+    expect(open.map((item) => item.id)).toEqual([before.id]);
+    expect(await bench.store.listEvents({ kinds: ["item-closed"] })).toEqual(
+      [],
+    );
+  });
+
+  it("then two consecutive extractions leave one status id and no superseded close", async () => {
+    const bench = harness([
+      modelJson({
+        items: [{ kind: "status", text: "The migration script is written." }],
+      }),
+      modelJson({
+        items: [{ kind: "status", text: "The migration has run on staging." }],
+      }),
+    ]);
+
+    await extractThreadItems(bench.deps, TARGET, "reply");
+    const first = await bench.store.listItems({ kinds: ["status"] });
+    bench.advanceDays(1);
+    const second = await extractThreadItems(bench.deps, TARGET, "reply");
+
+    expect(second.created).toBe(0);
+    const statuses = await bench.store.listItems({ kinds: ["status"] });
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0]?.id).toBe(first[0]?.id);
+    expect(statuses[0]?.text).toBe("The migration has run on staging.");
+    expect(statuses[0]?.lastSeenAt).toBe(bench.now().toISOString());
+    expect(await bench.store.listEvents({ kinds: ["item-closed"] })).toEqual(
+      [],
+    );
+    expect(
+      await bench.store.listEvents({ kinds: ["item-created"] }),
+    ).toHaveLength(1);
+  });
+
+  it("then a second open status left by an old extraction is retired", async () => {
+    const bench = harness([
+      modelJson({
+        items: [{ kind: "status", text: "Migration is ready to run." }],
+      }),
+    ]);
+    const keep = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "status",
+      text: "Blocked on the database choice.",
+    });
+    const stale = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "status",
+      text: "An older status line.",
+    });
+
+    const outcome = await extractThreadItems(bench.deps, TARGET, "reply");
+
     expect(outcome.closed).toBe(1);
-    const retired = await bench.store.getItem(before.id);
+    expect((await bench.store.getItem(keep.id))?.status).toBe("open");
+    const retired = await bench.store.getItem(stale.id);
     expect(retired?.status).toBe("closed");
     expect(retired?.closure?.evidence).toBe(
       "superseded by a newer status line",
     );
-    const open = await bench.store.listItems({ kinds: ["status"] });
-    expect(open.map((item) => item.text)).toEqual([
-      "Migration is ready to run.",
-    ]);
+    expect(
+      (await bench.store.listItems({ kinds: ["status"] })).map(
+        (item) => item.text,
+      ),
+    ).toEqual(["Migration is ready to run."]);
   });
 });
 
@@ -595,5 +699,272 @@ describe("given an item that was already blocking before this extraction", () =>
       "item-1",
     ]);
     expect(again.newBlockers).toEqual([]);
+  });
+});
+
+describe("given a reply that restates an ask it just closed", () => {
+  it("then the card stays closed and nothing is created or reopened", async () => {
+    const bench = harness([]);
+    const answered = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "ask",
+      text: "Which database should the migration use?",
+      blocking: true,
+    });
+    const model = createFakeModel([
+      modelJson({
+        closed: [
+          {
+            id: answered.id,
+            how: "answered",
+            evidence: "the reply names the shared Postgres",
+          },
+        ],
+        items: [
+          { kind: "ask", text: "Which database should the migration use?" },
+          { kind: "status", text: "The migration runs on the shared Postgres." },
+        ],
+      }),
+    ]);
+
+    const outcome = await extractThreadItems(
+      { ...bench.deps, model },
+      TARGET,
+      "The shared Postgres it is.",
+    );
+
+    expect(outcome.created).toBe(1);
+    expect(outcome.restated).toBe(1);
+    expect(outcome.reopened).toBe(0);
+    expect(
+      await bench.store.listItems({ threadId: TARGET.id, kinds: ["ask"] }),
+    ).toEqual([]);
+    const stored = await bench.store.getItem(answered.id);
+    expect(stored?.status).toBe("closed");
+    expect(stored?.closure?.how).toBe("answered");
+    expect(await bench.store.listEvents({ kinds: ["item-reopened"] })).toEqual(
+      [],
+    );
+    expect(
+      (await bench.store.listEvents({ kinds: ["item-closed"] })).map(
+        (event) => event.itemId,
+      ),
+    ).toEqual([answered.id]);
+  });
+});
+
+describe("given an item this thread closed in an earlier extraction", () => {
+  it("then restating it the same day is not a new card, and the prompt says so", async () => {
+    const bench = harness([
+      modelJson({
+        items: [
+          { kind: "ask", text: "Which release channel should the CLI use?" },
+        ],
+      }),
+    ]);
+    const asked = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "ask",
+      text: "Which release channel should the CLI use?",
+    });
+    await bench.store.closeItem(asked.id, {
+      how: "answered",
+      evidence: "the reply picks the stable channel",
+    });
+
+    const outcome = await extractThreadItems(bench.deps, TARGET, "reply");
+
+    expect(outcome.restated).toBe(1);
+    expect(outcome.reopened).toBe(0);
+    expect(outcome.created).toBe(0);
+    expect((await bench.store.getItem(asked.id))?.status).toBe("closed");
+    const prompt = bench.model.requests[0]?.prompt ?? "";
+    expect(prompt).toContain("## Recently closed for this thread");
+    expect(prompt).toContain(asked.id);
+    expect(prompt).toContain("Which release channel should the CLI use?");
+  });
+
+  it("then a genuinely different ask from the same reply is still created", async () => {
+    const bench = harness([
+      modelJson({
+        items: [
+          { kind: "ask", text: "Which database?" },
+          { kind: "ask", text: "Which migration file should run first?" },
+        ],
+      }),
+    ]);
+    const restated = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "ask",
+      text: "Which database?",
+    });
+    await bench.store.closeItem(restated.id, {
+      how: "handled",
+      evidence: "dropped by the user",
+    });
+
+    const outcome = await extractThreadItems(bench.deps, TARGET, "reply");
+
+    expect(outcome.restated).toBe(1);
+    expect(outcome.created).toBe(1);
+    const open = await bench.store.listItems({ threadId: TARGET.id });
+    expect(open.map((item) => item.text)).toEqual([
+      "Which migration file should run first?",
+    ]);
+  });
+
+  it("then the same ask after a day is a new card again, because it is new work", async () => {
+    const bench = harness([
+      modelJson({ items: [{ kind: "ask", text: "Should the CLI be signed?" }] }),
+    ]);
+    const closed = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "ask",
+      text: "Should the CLI be signed?",
+    });
+    await bench.store.closeItem(closed.id, {
+      how: "handled",
+      evidence: "settled in the thread",
+    });
+    bench.advanceDays(2);
+
+    const outcome = await extractThreadItems(bench.deps, TARGET, "reply");
+
+    expect(outcome.restated).toBe(0);
+    expect(outcome.created).toBe(1);
+  });
+});
+
+describe("given a reply that genuinely reopens a closed item", () => {
+  it("then it returns with a recorded reopen, never a silent new card", async () => {
+    const bench = harness([]);
+    const closed = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "ask",
+      text: "Which database should the migration use?",
+    });
+    await bench.store.closeItem(closed.id, {
+      how: "handled",
+      evidence: "the thread moved on",
+    });
+    bench.advanceDays(1);
+    const model = createFakeModel([
+      modelJson({
+        items: [
+          {
+            id: closed.id,
+            kind: "ask",
+            text: "Which database should the migration use?",
+            blocking: true,
+          },
+        ],
+      }),
+    ]);
+
+    const outcome = await extractThreadItems(
+      { ...bench.deps, model },
+      TARGET,
+      "We still need that database decision before anything else.",
+    );
+
+    expect(outcome.reopened).toBe(1);
+    expect(outcome.created).toBe(0);
+    const back = await bench.store.getItem(closed.id);
+    expect(back?.status).toBe("open");
+    expect(back?.blocking).toBe(true);
+    const reopens = await bench.store.listEvents({ kinds: ["item-reopened"] });
+    expect(reopens).toHaveLength(1);
+    expect(reopens[0]).toMatchObject({ itemId: closed.id });
+    expect(reopens[0]?.reason).toContain("the reply reopened it");
+    expect(
+      await bench.store.listEvents({ kinds: ["item-created"] }),
+    ).toHaveLength(1);
+  });
+
+  it("then an item closed in the same run is not reopened by its own restatement", async () => {
+    const bench = harness([]);
+    const closed = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "ask",
+      text: "Which database should the migration use?",
+    });
+    const model = createFakeModel([
+      modelJson({
+        closed: [{ id: closed.id, how: "answered", evidence: "Postgres" }],
+        items: [
+          {
+            id: closed.id,
+            kind: "ask",
+            text: "Which database should the migration use?",
+          },
+        ],
+      }),
+    ]);
+
+    const outcome = await extractThreadItems(
+      { ...bench.deps, model },
+      TARGET,
+      "The shared Postgres.",
+    );
+
+    expect(outcome.reopened).toBe(0);
+    expect(outcome.restated).toBe(1);
+    expect((await bench.store.getItem(closed.id))?.status).toBe("closed");
+    expect(await bench.store.listEvents({ kinds: ["item-reopened"] })).toEqual(
+      [],
+    );
+  });
+});
+
+describe("given an extraction that creates items", () => {
+  it("then the changelog records one creation per item, with its thread and text", async () => {
+    const bench = harness([SIX_KINDS_REPLY]);
+
+    await extractThreadItems(bench.deps, TARGET, "reply");
+
+    const created = await bench.store.listEvents({ kinds: ["item-created"] });
+    expect(created).toHaveLength(ITEM_KINDS.length);
+    const items = await bench.store.listItems({ status: "all" });
+    const itemIds = new Set(items.map((item) => item.id));
+    for (const event of created) {
+      expect(itemIds.has(event.itemId ?? "")).toBe(true);
+      expect(event.threadId).toBe(TARGET.id);
+      expect(event.reason).toContain(": ");
+    }
+    expect(created.map((event) => event.reason).sort()).toEqual(
+      items
+        .map((item) => `${item.kind}: ${item.text}`)
+        .sort(),
+    );
+  });
+
+  it("then a replacement reads as a close and a creation, not a mystery", async () => {
+    const bench = harness([]);
+    const first = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "your-task",
+      text: "Recreate the acquire secret with three keys.",
+    });
+    await bench.store.closeItem(first.id, {
+      how: "handled",
+      evidence: "the user recreated it",
+    });
+    const model = createFakeModel([
+      modelJson({
+        items: [
+          { kind: "your-task", text: "Recreate the music-library secret." },
+        ],
+      }),
+    ]);
+
+    await extractThreadItems({ ...bench.deps, model }, TARGET, "reply");
+
+    const events = await bench.store.listEvents({ threadId: TARGET.id });
+    expect(events.map((event) => event.kind)).toEqual([
+      "item-created",
+      "item-closed",
+      "item-created",
+    ]);
+    expect(new Set(events.map((event) => event.itemId)).size).toBe(2);
   });
 });

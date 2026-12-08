@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { type InboxStore, StoreError } from "../src/store/types.js";
+import {
+  type InboxStore,
+  ITEM_CREATED_REASON_CHARS,
+  StoreError,
+} from "../src/store/types.js";
 
 export interface StoreHarness {
   store: InboxStore;
@@ -65,6 +69,53 @@ export function storeContract(
         const item = await ask();
         expect(item.answers).toEqual([]);
         expect(item.blocking).toBe(false);
+      });
+
+      it("then the changelog records the creation with its identity and text", async () => {
+        const item = await ask();
+
+        const [event] = await store.listEvents();
+        expect(event).toMatchObject({
+          kind: "item-created",
+          threadId: "thr-1",
+          itemId: item.id,
+          reason: "ask: Which database?",
+        });
+      });
+
+      it("then a long text is clamped, so one item cannot flood the feed", async () => {
+        const item = await store.createItem({
+          threadId: "thr-1",
+          kind: "status",
+          text: `The migration ran on staging and ${"waited for the queue ".repeat(40)}`,
+        });
+
+        const [event] = await store.listEvents();
+        expect(event?.itemId).toBe(item.id);
+        expect(event?.reason.startsWith("status: ")).toBe(true);
+        expect(event?.reason.endsWith("…")).toBe(true);
+        expect(event?.reason.length).toBeLessThanOrEqual(
+          ITEM_CREATED_REASON_CHARS,
+        );
+      });
+
+      it("then a created item's life reads as created, closed and reopened", async () => {
+        const item = await ask();
+        harness.advanceClock();
+        await store.closeItem(item.id, {
+          how: "answered",
+          evidence: "answered in the thread",
+        });
+        harness.advanceClock();
+        await store.reopenItem(item.id, "the reply reopened it");
+
+        const kinds = (await store.listEvents()).map((event) => event.kind);
+        expect(kinds).toEqual(["item-reopened", "item-closed", "item-created"]);
+        expect(
+          (await store.listEvents()).every(
+            (event) => event.itemId === item.id,
+          ),
+        ).toBe(true);
       });
 
       it("then the answers keep their order, so the recommended one stays first", async () => {
@@ -240,6 +291,55 @@ export function storeContract(
           "Loaded https://example.test/health: 503 as reported.",
         );
         expect(await store.getItem(item.id)).toEqual(checked);
+      });
+
+      it("then a patch that does not name the evidence leaves the check alone", async () => {
+        const item = await store.createItem({
+          threadId: "thr-1",
+          kind: "find",
+          text: "The staging health URL returns 503.",
+          premise: "the staging health URL is broken",
+        });
+        const evidence = "Loaded https://example.test/health: 503.";
+        await store.updateItem(item.id, {
+          verification: "verified",
+          verificationEvidence: evidence,
+        });
+        harness.advanceClock();
+
+        const renamed = await store.updateItem(item.id, {
+          text: "The staging health URL still returns 503.",
+        });
+
+        expect(renamed.verification).toBe("verified");
+        expect(renamed.verificationEvidence).toBe(evidence);
+        expect((await store.getItem(item.id))?.verificationEvidence).toBe(
+          evidence,
+        );
+      });
+
+      it("then a rewritten premise can drop the evidence the old claim earned", async () => {
+        const item = await store.createItem({
+          threadId: "thr-1",
+          kind: "find",
+          text: "The staging health URL returns 503.",
+          premise: "the staging health URL is broken",
+        });
+        await store.updateItem(item.id, {
+          verification: "verified",
+          verificationEvidence: "Loaded https://example.test/health: 503.",
+        });
+        harness.advanceClock();
+
+        const rewritten = await store.updateItem(item.id, {
+          premise: "the new health URL is broken",
+          verification: "unverified",
+          verificationEvidence: null,
+        });
+
+        expect(rewritten.verification).toBe("unverified");
+        expect(rewritten.verificationEvidence).toBeUndefined();
+        expect((await store.getItem(item.id))?.verificationEvidence).toBeUndefined();
       });
 
       it("then a push held for a premise check is kept across reads", async () => {
