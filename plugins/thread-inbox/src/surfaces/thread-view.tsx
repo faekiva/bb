@@ -2,22 +2,21 @@ import { useBbNavigate } from "@get-bb/plugin-sdk/app";
 import { useCallback, useMemo } from "react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icon";
-import {
-  itemsByChild,
-  statusLine,
-} from "../ui/inbox-data.js";
+import { itemsByChild } from "../ui/inbox-data.js";
 import { PANEL_PATH } from "../ui/route.js";
 import { ThreadGroups } from "../ui/thread-groups.js";
 import { useAnswerActions } from "../ui/use-answers.js";
 import { useFilingActions } from "../ui/use-filing.js";
 import { useInboxSnapshot } from "../ui/use-inbox.js";
 import { useThreadActions } from "../ui/use-press.js";
+import { prActionSource, usePrs } from "../ui/use-prs.js";
 
 export function ThreadView({ threadId }: { threadId: string }) {
   const snapshot = useInboxSnapshot();
   const answers = useAnswerActions(snapshot.pending, snapshot.refetch);
   const filing = useFilingActions(snapshot.destinations, snapshot.refetch);
   const actions = useThreadActions(snapshot.refetch);
+  const prs = usePrs();
   const navigate = useBbNavigate();
 
   const openThread = useCallback(
@@ -32,6 +31,9 @@ export function ThreadView({ threadId }: { threadId: string }) {
     },
     [navigate],
   );
+  const openPrs = useCallback(() => {
+    navigate.toPluginPanel(PANEL_PATH, { subPath: "prs" });
+  }, [navigate]);
   const openAllThreads = useCallback(() => {
     navigate.toPluginPanel(PANEL_PATH);
   }, [navigate]);
@@ -40,8 +42,12 @@ export function ThreadView({ threadId }: { threadId: string }) {
     () => itemsByChild(threadId, snapshot.threads, snapshot.items),
     [snapshot.items, snapshot.threads, threadId],
   );
+  const prActions = useMemo(
+    () => prActionSource(prs.pullRequests, prs.press),
+    [prs.pullRequests, prs.press],
+  );
   const title = node?.thread.title ?? threadId;
-  const status = node === null ? null : statusLine(node.items);
+  const status = node?.status ?? null;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -69,7 +75,10 @@ export function ThreadView({ threadId }: { threadId: string }) {
           </button>
         </div>
         {status === null ? null : (
-          <p className="min-w-0 truncate text-2xs text-muted-foreground">
+          <p
+            data-thread-status-line
+            className="min-w-0 truncate text-2xs text-muted-foreground"
+          >
             {status}
           </p>
         )}
@@ -92,9 +101,11 @@ export function ThreadView({ threadId }: { threadId: string }) {
               nodes={[node]}
               answers={answers}
               filing={filing}
+              prs={prActions}
               actions={actions}
               onOpenThread={openThread}
               onOpenThreadInbox={openThreadInbox}
+              onOpenPrs={openPrs}
             />
           ) : null}
         </div>
