@@ -293,6 +293,55 @@ export function storeContract(
         expect(await store.getItem(item.id)).toEqual(checked);
       });
 
+      it("then a patch that does not name the evidence leaves the check alone", async () => {
+        const item = await store.createItem({
+          threadId: "thr-1",
+          kind: "find",
+          text: "The staging health URL returns 503.",
+          premise: "the staging health URL is broken",
+        });
+        const evidence = "Loaded https://example.test/health: 503.";
+        await store.updateItem(item.id, {
+          verification: "verified",
+          verificationEvidence: evidence,
+        });
+        harness.advanceClock();
+
+        const renamed = await store.updateItem(item.id, {
+          text: "The staging health URL still returns 503.",
+        });
+
+        expect(renamed.verification).toBe("verified");
+        expect(renamed.verificationEvidence).toBe(evidence);
+        expect((await store.getItem(item.id))?.verificationEvidence).toBe(
+          evidence,
+        );
+      });
+
+      it("then a rewritten premise can drop the evidence the old claim earned", async () => {
+        const item = await store.createItem({
+          threadId: "thr-1",
+          kind: "find",
+          text: "The staging health URL returns 503.",
+          premise: "the staging health URL is broken",
+        });
+        await store.updateItem(item.id, {
+          verification: "verified",
+          verificationEvidence: "Loaded https://example.test/health: 503.",
+        });
+        harness.advanceClock();
+
+        const rewritten = await store.updateItem(item.id, {
+          premise: "the new health URL is broken",
+          verification: "unverified",
+          verificationEvidence: null,
+        });
+
+        expect(rewritten.verification).toBe("unverified");
+        expect(rewritten.verificationEvidence).toBeUndefined();
+        expect((await store.getItem(item.id))?.verificationEvidence).toBeUndefined();
+      });
+
       it("then a push held for a premise check is kept across reads", async () => {
         const item = await store.createItem({
           threadId: "thr-1",
