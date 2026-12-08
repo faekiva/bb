@@ -1,26 +1,31 @@
 import { ItemRow } from "./item-row.js";
-import { type ThreadItems, statusLine } from "./inbox-data.js";
+import type { ThreadItems } from "./inbox-data.js";
 import { PressButton } from "./press-button.js";
 import type { AnswerActions } from "./use-answers.js";
 import type { FilingActions } from "./use-filing.js";
+import type { PrActionSource } from "./use-prs.js";
 import type { ThreadActions } from "./use-press.js";
 
 export interface ThreadGroupsProps {
   nodes: readonly ThreadItems[];
   answers: AnswerActions;
   filing: FilingActions;
+  prs: PrActionSource;
   actions?: ThreadActions;
   onOpenThread: (threadId: string) => void;
   onOpenThreadInbox: (threadId: string) => void;
+  onOpenPrs: () => void;
 }
 
 export function ThreadGroups({
   nodes,
   answers,
   filing,
+  prs,
   actions,
   onOpenThread,
   onOpenThreadInbox,
+  onOpenPrs,
 }: ThreadGroupsProps) {
   return (
     <ul className="space-y-3">
@@ -30,9 +35,11 @@ export function ThreadGroups({
           node={node}
           answers={answers}
           filing={filing}
+          prs={prs}
           {...(actions === undefined ? {} : { actions })}
           onOpenThread={onOpenThread}
           onOpenThreadInbox={onOpenThreadInbox}
+          onOpenPrs={onOpenPrs}
         />
       ))}
     </ul>
@@ -47,11 +54,12 @@ function ThreadGroup({
   node,
   answers,
   filing,
+  prs,
   actions,
   onOpenThread,
   onOpenThreadInbox,
+  onOpenPrs,
 }: ThreadGroupProps) {
-  const status = statusLine(node.items);
   const offers = node.items.some((item) => item.kind === "offer");
   return (
     <li data-thread-group={node.thread.id} className="space-y-2">
@@ -66,13 +74,16 @@ function ThreadGroup({
           {node.thread.title}
         </button>
         <span className="text-2xs text-muted-foreground">
-          {node.items.length === 0
+          {node.count === 0
             ? "nothing waiting"
-            : `${String(node.items.length)} open`}
+            : `${String(node.count)} open`}
         </span>
-        {status === null ? null : (
-          <span className="min-w-0 truncate text-2xs text-muted-foreground">
-            {status}
+        {node.status === null ? null : (
+          <span
+            data-thread-status-line
+            className="min-w-0 truncate text-2xs text-muted-foreground"
+          >
+            {node.status}
           </span>
         )}
         {offers && actions !== undefined ? (
@@ -94,8 +105,10 @@ function ThreadGroup({
               showKind
               answers={answers}
               filing={filing}
+              prs={prs}
               onOpenThread={onOpenThread}
               onOpenThreadInbox={onOpenThreadInbox}
+              onOpenPrs={onOpenPrs}
             />
           ))}
         </ul>
@@ -106,9 +119,11 @@ function ThreadGroup({
             nodes={node.children}
             answers={answers}
             filing={filing}
+            prs={prs}
             {...(actions === undefined ? {} : { actions })}
             onOpenThread={onOpenThread}
             onOpenThreadInbox={onOpenThreadInbox}
+            onOpenPrs={onOpenPrs}
           />
         </div>
       )}
