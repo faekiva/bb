@@ -84,11 +84,18 @@ export function staleCandidates(
     if (item.status !== "open") return false;
     if (item.kind === "status") return false;
     if (item.kind === "pr") return false;
+    if (item.picker !== undefined) return false;
     if (item.verification === "verifying") return false;
     const opened = Date.parse(item.createdAt);
     if (Number.isNaN(opened)) return false;
     return now.getTime() - opened > staleAfterMs;
   });
+}
+
+export function staleRefusal(item: Item): string | null {
+  if (item.kind === "pr") return "its own state decides when it closes";
+  if (item.picker !== undefined) return "its live picker decides when it closes";
+  return null;
 }
 
 export async function closeStaleThreadItems(
@@ -122,9 +129,10 @@ export async function closeStaleThreadItems(
   for (const verdict of verdicts) {
     const item = byId.get(verdict.itemId);
     if (item === undefined) continue;
-    if (item.kind === "pr") {
+    const refusal = staleRefusal(item);
+    if (refusal !== null) {
       deps.log?.warn(
-        `thread-inbox kept the pull request ${item.id} on ${item.threadId}: its own state decides when it closes`,
+        `thread-inbox kept ${itemLabel(item)} ${item.id} on ${item.threadId}: ${refusal}`,
       );
       continue;
     }
@@ -159,6 +167,12 @@ export async function closeStaleThreadItems(
     closed,
     kept: candidates.length - closed,
   };
+}
+
+function itemLabel(item: Item): string {
+  if (item.kind === "pr") return "the pull request";
+  if (item.picker !== undefined) return "the answered question";
+  return `the ${item.kind}`;
 }
 
 function evidenceLine(verdict: StaleVerdict): string {
