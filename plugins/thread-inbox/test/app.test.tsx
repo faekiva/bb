@@ -62,6 +62,7 @@ function inboxRpc(data: InboxData) {
       changelog_list: () => ({ events: data.events }),
       answers_pending: () => ({ answers: [] }),
       find_destinations: () => ({ destinations: [] }),
+      prs_list: () => ({ pullRequests: [], problems: [], checkedAt: AT }),
     },
   };
 }
@@ -93,6 +94,7 @@ function filingRpc(
       changelog_list: () => ({ events: data.events }),
       answers_pending: () => ({ answers: [] }),
       find_destinations: () => destinations,
+      prs_list: () => ({ pullRequests: [], problems: [], checkedAt: AT }),
       find_file: (input: unknown) => {
         if (options.fail !== undefined) throw new Error(options.fail);
         const pressed = input as { destination: unknown };
@@ -124,6 +126,7 @@ function answeringRpc(data: InboxData) {
       changelog_list: () => ({ events: data.events }),
       answers_pending: () => ({ answers: pending }),
       find_destinations: () => ({ destinations: [] }),
+      prs_list: () => ({ pullRequests: [], problems: [], checkedAt: AT }),
       answer_send: (input: unknown) => {
         const pressed = input as PressedAnswer;
         const answer: PendingAnswer = {
@@ -207,6 +210,7 @@ describe("given open items waiting on the user in several threads", () => {
 
   it("then the Inbox lists every one of them in one place, grouped by kind, each naming its thread", async () => {
     const slot = renderPanel("", data);
+    fireEvent.click(slot.getByRole("button", { name: "Everything" }));
 
     const asks = await slot.findByRole("region", { name: "Asks" });
     expect(
@@ -216,33 +220,41 @@ describe("given open items waiting on the user in several threads", () => {
     expect(within(asks).getByText("Which CI runner do you want?")).toBeTruthy();
     expect(within(asks).getByText("Fix the flaky test")).toBeTruthy();
 
-    for (const label of ["Offers", "Your tasks", "Finds", "Status", "PRs"]) {
-      expect(slot.getByRole("region", { name: label })).toBeTruthy();
+    for (const label of ["Offers", "Your tasks", "Finds", "PRs"]) {
+      expect(await slot.findByRole("region", { name: label })).toBeTruthy();
     }
     expect(
       within(slot.getByRole("region", { name: "Finds" })).getByText(
         "The health check is broken.",
       ),
     ).toBeTruthy();
-    expect(slot.getByText("Unverified")).toBeTruthy();
+    expect(slot.getByText("Not checked yet")).toBeTruthy();
 
     slot.unmount();
   });
 
-  it("then one thread's Status group shows where it stands instead of counting what waits", async () => {
+  it("then a thread's Status is a read-only line saying where it stands, not a row to answer", async () => {
     const slot = renderPanel("", data);
 
-    const status = await slot.findByRole("region", { name: "Status" });
+    const standing = await slot.findByRole("region", {
+      name: "Where threads stand",
+    });
     expect(
-      within(status).getByText("Waiting on the review of the retry change."),
+      within(standing).getByText("Waiting on the review of the retry change."),
     ).toBeTruthy();
-    expect(within(status).queryByText("1")).toBeNull();
+    const row = standing.querySelector('[data-thread-status="thr-flaky-test"]');
+    expect(row).toBeTruthy();
+    expect(row?.querySelector("textarea")).toBeNull();
+    expect(within(row as HTMLElement).queryByText("Explain")).toBeNull();
+    expect(within(row as HTMLElement).getByText("2 open")).toBeTruthy();
+    expect(slot.container.querySelector('[data-item-kind="status"]')).toBeNull();
 
     slot.unmount();
   });
 
   it("then naming a thread opens that thread's inbox view", async () => {
     const slot = renderPanel("", data);
+    fireEvent.click(slot.getByRole("button", { name: "Everything" }));
 
     const asks = await slot.findByRole("region", { name: "Asks" });
     fireEvent.click(within(asks).getByText("Fix the flaky test"));
@@ -294,10 +306,11 @@ describe("given a claim the verifier is checking and one it has settled", () => 
 
   it("then a spinning wheel shows while the check runs and a verified check with its evidence once it settles", async () => {
     const slot = renderPanel("", data);
+    fireEvent.click(slot.getByRole("button", { name: "Everything" }));
 
     const finds = await slot.findByRole("region", { name: "Finds" });
     const checking = within(finds)
-      .getByText("Verifying")
+      .getByText("Checking…")
       .closest('[data-verification="verifying"]');
     expect(checking?.querySelector(".animate-spin")).toBeTruthy();
 
@@ -341,6 +354,7 @@ describe("given a shelved thread holding an open item", () => {
 
   it("then its items leave the Inbox and land under Shelved", async () => {
     const slot = renderPanel("", data);
+    fireEvent.click(slot.getByRole("button", { name: "Everything" }));
 
     await slot.findByText("Which database?");
     expect(slot.queryByText("I can tidy the docs.")).toBeNull();
@@ -558,19 +572,15 @@ describe("given an Ask whose extraction recommended an answer", () => {
     );
     expect(presses).toEqual(["Postgres", "SQLite"]);
     expect(within(row).getByLabelText("Answer in your own words")).toBeTruthy();
-    expect(
-      within(row).queryByText(
-        "The deploy scripts already point at the shared Postgres, so choosing it keeps this a one-step migration.",
-      ),
-    ).toBeNull();
+    const detail =
+      "The deploy scripts already point at the shared Postgres, so choosing it keeps this a one-step migration.";
+    const inline = row.querySelector("[data-item-detail]");
+    expect(inline?.textContent).toBe(detail);
+    expect(inline?.className).toContain("line-clamp-2");
 
     fireEvent.click(within(row).getByText("Explain"));
 
-    expect(
-      within(row).getByText(
-        "The deploy scripts already point at the shared Postgres, so choosing it keeps this a one-step migration.",
-      ),
-    ).toBeTruthy();
+    expect(within(row).getAllByText(detail)).toHaveLength(2);
     expect(within(row).getByText("Use the shared Postgres.")).toBeTruthy();
     expect(within(row).getByText("Keep it local.")).toBeTruthy();
 
@@ -716,6 +726,7 @@ describe("given an extracted item that came back with no suggested answers", () 
 
   it("then it still offers the free-text reply and Explain, and Explain says why there are no buttons", async () => {
     const slot = renderPanel("", data);
+    fireEvent.click(slot.getByRole("button", { name: "Everything" }));
     const row = await card(slot);
 
     expect(row.querySelectorAll("[data-answer-press]")).toHaveLength(0);
@@ -725,10 +736,10 @@ describe("given an extracted item that came back with no suggested answers", () 
     fireEvent.click(within(row).getByText("Explain"));
 
     expect(
-      within(row).getByText(
+      within(row).getAllByText(
         "The reply names both staging and production, so it needs a choice before it can start.",
-      ),
-    ).toBeTruthy();
+      ).length,
+    ).toBeGreaterThan(0);
     expect(
       within(row).getByText(
         "Its reply suggested no answer, so say it in your own words.",
@@ -743,6 +754,7 @@ describe("given an extracted item that came back with no suggested answers", () 
 
   it("then an answer typed into it is sent to the thread", async () => {
     const slot = renderAnsweringPanel("", data);
+    fireEvent.click(slot.getByRole("button", { name: "Everything" }));
     const row = await card(slot);
 
     fireEvent.change(within(row).getByLabelText("Answer in your own words"), {
@@ -839,8 +851,15 @@ describe("given an open Find", () => {
   const renderFilingPanel = (
     destinations: Destinations,
     options: { fail?: string; reference?: FiledResponse["reference"] } = {},
-  ) =>
-    renderSlot(navPanel!, { subPath: "" }, filingRpc(data, destinations, options));
+  ) => {
+    const slot = renderSlot(
+      navPanel!,
+      { subPath: "" },
+      filingRpc(data, destinations, options),
+    );
+    fireEvent.click(slot.getByRole("button", { name: "Everything" }));
+    return slot;
+  };
 
   it("then the button names its destination before anything is filed", async () => {
     const slot = renderFilingPanel({

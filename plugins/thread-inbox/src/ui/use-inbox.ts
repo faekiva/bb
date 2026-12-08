@@ -6,7 +6,7 @@ import {
 import { useCallback } from "react";
 import { INBOX_CHANNEL } from "../channels.js";
 import { inboxRpcContract } from "../rpc.js";
-import { inboxItems } from "./inbox-data.js";
+import { inboxItems, waitingItems } from "./inbox-data.js";
 import type {
   FindDestinationEntry,
   InboxEvent,
@@ -148,7 +148,7 @@ export function useInboxBadge(): ExperimentalBadge | null {
   const threads = threadsQuery.data?.threads;
   if (items === undefined || threads === undefined) return null;
 
-  const open = inboxItems(items, threads);
+  const open = waitingItems(inboxItems(items, threads));
   if (open.length === 0) return null;
 
   const blocking = open.filter((item) => item.blocking).length;
