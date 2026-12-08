@@ -22,8 +22,9 @@ next.
 | `src/answers/delivery.ts`       | The bb SDK boundary: a thread answer is `threads.send` with `mode: "steer-if-active"`, a child answer is `threads.fork` from the source thread.                                                                                                                                        |
 | `src/settings.ts`               | The two extraction models, the workflow-substrate checkout and the filing actor as plugin settings (focused: `neuralwatt/nw-flash`, otherwise `neuralwatt/nw-flash-flex`), read fresh at call time.                                                                                    |
 | `src/model/client.ts`           | The real `ModelClient`: one hidden worker thread per extraction, archived and stopped in `finally`.                                                                                                                                                                                    |
-| `src/extraction/extract.ts`     | One idle: reply plus open items in, new items and closures out, unmentioned items carried over.                                                                                                                                                                                        |
+| `src/extraction/extract.ts`     | One idle: reply plus open items in, new items and closures out, unmentioned items carried over; a thread's one Status is rewritten in place, and a restatement of a recently closed item is not a new card.                                                                         |
 | `src/extraction/prompt.ts`      | The single prompt, where the six kinds, the closing rules and the blocking rule are stated once.                                                                                                                                                                                       |
+| `src/extraction/recent.ts`      | The bounded "recently closed" set (a day, twenty items) the prompt shows and the reconciliation refuses to restate; an explicit id reopens through `reopenItem`.                                                                                                                        |
 | `src/extraction/schema.ts`      | The lenient per-entry parse of the model's JSON; a kind outside the six is dropped and counted.                                                                                                                                                                                        |
 | `src/lifecycle/idle.ts`         | The `thread.idle` handler: guards (visible, not ours, not archived), the picker sync that runs with or without a reply, extraction when there is one, and per-thread serialization.                                                                                                    |
 | `src/lifecycle/archive.ts`      | `thread.archived` closes every open item with `thread archived`; `thread.unarchived` reopens exactly those.                                                                                                                                                                            |
@@ -107,7 +108,8 @@ next.
 | `src/ui/use-prs.ts` | The `prs_list` read, the Refresh that forces one, and the `pr_action` press. |
 | `src/ui/item-answers.tsx` | The composer on every row: the suggested answers (when extraction gave any) with their route labels and flips, the free-text reply, Explain, the pending line with Undo, and the result notice. |
 | `src/ui/*` (rest) | Presentation only: `item-row`, `thread-groups`, `changelog-list`, `kinds` labels and icons, `events` labels and relative times, `route` subPath parsing, `types` derived from the rpc contract. |
-| `test/store-contract.ts` | The shared contract suite; every backend runs it unchanged. |
+| `test/store-contract.ts` | The shared contract suite, run unchanged against both backends: creation (with its `item-created` event and clamped reason), reads, patches, closures, reopens, and the event feed. |
+| `test/extraction.test.ts` | One idle on the in-memory store: the six kinds, carry-over, closures, the one Status rewritten in place with a stable id, a restatement of a recently closed item creating nothing, a genuinely new ask still created, a real reopen through `reopenItem`, and one `item-created` per created item. |
 | `test/server.test.ts` | The whole plugin through the bb plugin test harness: idles, focus, archive, install backfill, the thread read, the realtime refresh, and the answer boundary (press, three-second window, Undo, fork, closed item) against the fake host's `threads.send` / `threads.fork`. |
 | `test/pickers.test.ts` | The picker parse on its own: the `ask_question` payload's questions, options and order, a provider `user_question`, the fallbacks for a missing short label, a multi-select question, the item it becomes (headline, explanation, answers with the recommended one first and a clean message), and every closure reason. |
 | `test/pickers-sync.test.ts` | The reconciliation on the in-memory store: one Ask per question with no reply at all, a second pass adding nothing, a changed question refreshed in place, the answer and the withdrawal closing it once, a closed picker never reopened, an unreadable picker changing nothing, and extraction neither rewriting nor restating a picker's Ask. |
@@ -216,7 +218,9 @@ scraped.
   `picker: { interactionId, questionId }`, so a repeated idle, a second
   `interaction.pending`, a restart and the periodic pass all find the same item
   instead of adding another. A changed question text or option list is
-  rewritten in place.
+  rewritten in place, and a new interaction that asks the exact same question
+  adopts the open row rather than adding a second visible Ask — the row follows
+  the newest interaction, so answering that one closes it.
 - **It closes itself, once.** A question that is no longer live is read back
   with `threads.interactions.get`: `resolved` closes the Ask as `answered` with
   the answer it recorded, and `interrupted` closes it as `moot` with the plain
@@ -524,10 +528,27 @@ finished. Everything else is put in front of the user as a button.
   the suite if anything else reaches for either.
 - **`MIGRATIONS` is append-only.** The array index is the migration id bb
   records. Never reorder or edit a shipped statement; push a new one.
-- **Closing and reopening are recorded.** `closeItem` and `reopenItem` write
-  their `item-closed` / `item-reopened` changelog event in the same
-  transaction. Every other event (answers, children, archives, shelves, PRs) is
-  appended by the caller.
+- **Closing and reopening are recorded.** `createItem`, `closeItem` and
+  `reopenItem` write their `item-created` / `item-closed` / `item-reopened`
+  changelog event in the same transaction, the creation's reason naming the
+  kind and the text (clamped, so one item cannot flood the feed). Every other
+  event (answers, children, archives, shelves, PRs) is appended by the caller.
+  A replacement therefore reads as a close and a creation, never as a mystery.
+- **A thread has one Status, and it keeps its id.** Every extraction returns
+  exactly one status line; when the thread already has an open Status it is
+  rewritten in place (`text`, `detail`, `lastSeenAt`) instead of being closed
+  and recreated, so two extractions leave one row with one id and no
+  `superseded` closure. Only a second open Status left by an older extraction
+  is retired.
+- **A closed item is not restated as new work.** Extraction is shown the
+  thread's items closed in the last day (at most twenty) under "recently
+  closed — do not restate", and reconciles against them deterministically: a
+  returned item matching one of them by kind and text creates nothing and
+  reopens nothing. Genuine reactivation is the one exception and it uses the
+  real path — the reply returns that item's id and `reopenItem` records an
+  `item-reopened` — so a card never comes back as a silent new row. A different
+  or narrower ask is a new item, and an item closed in the same run is never
+  reopened by its own restatement.
 - **Only the six kinds exist.** `ITEM_KINDS` is the whole set; the extraction
   schema drops anything else, and the prompt says so in the same words.
 - **Extraction only closes what the reply shows.** A closure must name an open

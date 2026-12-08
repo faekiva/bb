@@ -41,7 +41,10 @@ describe("given a thread with open items", () => {
     }
     expect((await bench.store.getItem(elsewhere.id))?.status).toBe("open");
 
-    const events = await bench.store.listEvents({ threadId: THREAD.id });
+    const events = await bench.store.listEvents({
+      threadId: THREAD.id,
+      kinds: ["thread-archived", "item-closed"],
+    });
     expect(events).toEqual([
       expect.objectContaining({
         kind: "thread-archived",
