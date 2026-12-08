@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { type InboxStore, StoreError } from "../src/store/types.js";
+import {
+  type InboxStore,
+  ITEM_CREATED_REASON_CHARS,
+  StoreError,
+} from "../src/store/types.js";
 
 export interface StoreHarness {
   store: InboxStore;
@@ -65,6 +69,53 @@ export function storeContract(
         const item = await ask();
         expect(item.answers).toEqual([]);
         expect(item.blocking).toBe(false);
+      });
+
+      it("then the changelog records the creation with its identity and text", async () => {
+        const item = await ask();
+
+        const [event] = await store.listEvents();
+        expect(event).toMatchObject({
+          kind: "item-created",
+          threadId: "thr-1",
+          itemId: item.id,
+          reason: "ask: Which database?",
+        });
+      });
+
+      it("then a long text is clamped, so one item cannot flood the feed", async () => {
+        const item = await store.createItem({
+          threadId: "thr-1",
+          kind: "status",
+          text: `The migration ran on staging and ${"waited for the queue ".repeat(40)}`,
+        });
+
+        const [event] = await store.listEvents();
+        expect(event?.itemId).toBe(item.id);
+        expect(event?.reason.startsWith("status: ")).toBe(true);
+        expect(event?.reason.endsWith("…")).toBe(true);
+        expect(event?.reason.length).toBeLessThanOrEqual(
+          ITEM_CREATED_REASON_CHARS,
+        );
+      });
+
+      it("then a created item's life reads as created, closed and reopened", async () => {
+        const item = await ask();
+        harness.advanceClock();
+        await store.closeItem(item.id, {
+          how: "answered",
+          evidence: "answered in the thread",
+        });
+        harness.advanceClock();
+        await store.reopenItem(item.id, "the reply reopened it");
+
+        const kinds = (await store.listEvents()).map((event) => event.kind);
+        expect(kinds).toEqual(["item-reopened", "item-closed", "item-created"]);
+        expect(
+          (await store.listEvents()).every(
+            (event) => event.itemId === item.id,
+          ),
+        ).toBe(true);
       });
 
       it("then the answers keep their order, so the recommended one stays first", async () => {

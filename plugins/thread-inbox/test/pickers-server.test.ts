@@ -372,7 +372,7 @@ describe("given a picker the user answered", () => {
         evidence: "answered in the thread: Local SQLite",
       },
     });
-    expect(await bench.events()).toEqual([
+    expect((await bench.events()).filter((event) => event.kind === "item-closed")).toEqual([
       expect.objectContaining({
         kind: "item-closed",
         itemId: closed[0]?.id,
@@ -462,7 +462,13 @@ describe("given a picker the user dismissed", () => {
     await bench.harness.behavior.runSchedule("picker-reconcile");
     await bench.harness.behavior.runSchedule("picker-reconcile");
 
-    expect(await bench.events()).toHaveLength(1);
+    const events = await bench.events();
+    expect(events.filter((event) => event.kind === "item-created")).toHaveLength(
+      1,
+    );
+    expect(events.filter((event) => event.kind === "item-closed")).toHaveLength(
+      1,
+    );
   });
 });
 
