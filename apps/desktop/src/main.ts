@@ -214,8 +214,10 @@ import {
 import { createDesktopUpdateService } from "./desktop-update-check.js";
 import {
   createDesktopUpdateFeedUrl,
+  DESKTOP_AUTO_UPDATE_FEED_CONFIG,
   DESKTOP_RELEASE_CHANNEL,
   DESKTOP_RELEASE_INFO,
+  DESKTOP_UPDATE_REPOSITORY,
   resolveDesktopUpdateSupport,
 } from "./desktop-update-provider.js";
 import type { DesktopUpdateService } from "./desktop-update-scheduler.js";
@@ -526,7 +528,7 @@ function canReplaceAppImage(appImagePath: string): boolean {
 
 function resolveDesktopUpdateFeedUrl(
   args: ResolveDesktopUpdateFeedUrlArgs,
-): string {
+): string | null {
   const rawFeedUrl = args.env.BB_DESKTOP_VERSION_FEED_URL?.trim();
   if (rawFeedUrl === undefined || rawFeedUrl.length === 0) {
     return createDesktopUpdateFeedUrl(args.platform);
@@ -2857,6 +2859,7 @@ async function spawnOwnedRuntime(
             canReplaceAppImage,
             env: process.env,
             platform: resolveBbDesktopPlatform(process.platform),
+            updateRepository: DESKTOP_UPDATE_REPOSITORY,
           }).autoUpdate,
       }),
       check: checkDesktopUpdates,
@@ -3723,6 +3726,7 @@ async function runDesktopApp(): Promise<void> {
     canReplaceAppImage,
     env: process.env,
     platform: desktopPlatform,
+    updateRepository: DESKTOP_UPDATE_REPOSITORY,
   });
   desktopUpdateService = createDesktopUpdateService({
     channel: DESKTOP_RELEASE_CHANNEL,
@@ -3736,6 +3740,7 @@ async function runDesktopApp(): Promise<void> {
   });
   desktopAutoUpdateService = createDesktopAutoUpdateService({
     currentVersion: desktopVersion,
+    feedConfig: DESKTOP_AUTO_UPDATE_FEED_CONFIG,
     enabled:
       desktopUpdateSupport.autoUpdate &&
       shouldEnableDesktopAutoUpdate({
@@ -3768,7 +3773,11 @@ async function runDesktopApp(): Promise<void> {
   if (desktopUpdateSupport.versionCheck) {
     desktopUpdateService.start();
   }
-  if (desktopUpdateSupport.autoUpdate) {
+  if (DESKTOP_UPDATE_REPOSITORY === null) {
+    desktopLogger.info(
+      "Desktop updates are off: this build has no update feed (BB_DESKTOP_UPDATE_REPOSITORY=none).",
+    );
+  } else if (desktopUpdateSupport.autoUpdate) {
     desktopAutoUpdateService.start();
   } else {
     desktopLogger.info(
