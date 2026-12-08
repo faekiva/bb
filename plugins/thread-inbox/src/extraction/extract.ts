@@ -311,6 +311,7 @@ function patchFor(entry: ExtractedItem, existing: Item, at: string): ItemPatch {
   if (entry.premise !== undefined) patch.premise = entry.premise;
   if (entry.premise !== undefined && entry.premise !== existing.premise) {
     patch.verification = "unverified";
+    patch.verificationEvidence = null;
   }
   return patch;
 }
