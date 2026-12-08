@@ -31,6 +31,15 @@ export function createDesktopReleaseConfig(
   channel: DesktopReleaseChannel,
 ): DesktopReleaseConfig;
 
+export function resolveDesktopUpdateRepository(
+  env: NodeJS.ProcessEnv,
+): string | null;
+
 export function createDesktopUpdateReleaseBaseUrl(
+  repository: string,
   releaseTag: DesktopReleaseConfig["releaseTag"],
 ): string;
+export function createDesktopUpdateReleaseBaseUrl(
+  repository: string | null,
+  releaseTag: DesktopReleaseConfig["releaseTag"],
+): string | null;

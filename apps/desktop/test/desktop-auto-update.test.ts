@@ -21,6 +21,11 @@ import {
 import { type DesktopAutoUpdateFeedConfig } from "../src/desktop-update-provider.js";
 
 const checkedAt = "2026-05-21T00:00:00.000Z";
+const testFeedConfig: DesktopAutoUpdateFeedConfig = {
+  channel: "latest",
+  provider: "generic",
+  url: "https://github.com/example/bb/releases/download/desktop-latest/",
+};
 
 interface LoggerMessages {
   errors: string[];
@@ -213,6 +218,7 @@ describe("desktop auto-update service", () => {
     const messages = createLoggerMessages();
     const service = createDesktopAutoUpdateService({
       currentVersion: "0.0.1",
+      feedConfig: testFeedConfig,
       enabled: true,
       forceDevUpdateConfig: false,
       logger: createLogger(messages),
@@ -261,6 +267,7 @@ describe("desktop auto-update service", () => {
     updater.downloadUpdateResult = download.promise;
     createDesktopAutoUpdateService({
       currentVersion: "0.0.1",
+      feedConfig: testFeedConfig,
       enabled: true,
       forceDevUpdateConfig: false,
       logger: createLogger(createLoggerMessages()),
@@ -289,6 +296,7 @@ describe("desktop auto-update service", () => {
     const messages = createLoggerMessages();
     const service = createDesktopAutoUpdateService({
       currentVersion: "0.0.1",
+      feedConfig: testFeedConfig,
       enabled: true,
       forceDevUpdateConfig: false,
       logger: createLogger(messages),
@@ -323,6 +331,7 @@ describe("desktop auto-update service", () => {
     updater.updateCheckResult = createUpdateCheckResult("0.0.2");
     const service = createDesktopAutoUpdateService({
       currentVersion: "0.0.1",
+      feedConfig: testFeedConfig,
       enabled: true,
       forceDevUpdateConfig: false,
       logger: createLogger(createLoggerMessages()),
@@ -352,6 +361,7 @@ describe("desktop auto-update service", () => {
     let currentTime = Date.parse(checkedAt);
     const service = createDesktopAutoUpdateService({
       currentVersion: "0.0.1",
+      feedConfig: testFeedConfig,
       enabled: true,
       forceDevUpdateConfig: false,
       logger: createLogger(createLoggerMessages()),
@@ -388,6 +398,7 @@ describe("desktop auto-update service", () => {
     const updater = new DesktopAutoUpdaterAdapterStub();
     const service = createDesktopAutoUpdateService({
       currentVersion: "0.0.1",
+      feedConfig: testFeedConfig,
       enabled: true,
       forceDevUpdateConfig: false,
       logger: createLogger(createLoggerMessages()),
@@ -432,6 +443,7 @@ describe("desktop auto-update service", () => {
     const updater = new DesktopAutoUpdaterAdapterStub();
     const service = createDesktopAutoUpdateService({
       currentVersion: "0.0.1",
+      feedConfig: testFeedConfig,
       enabled: true,
       forceDevUpdateConfig: false,
       logger: createLogger(createLoggerMessages()),
@@ -459,6 +471,7 @@ describe("desktop auto-update service", () => {
     });
     const service = createDesktopAutoUpdateService({
       currentVersion: "0.0.1",
+      feedConfig: testFeedConfig,
       enabled,
       forceDevUpdateConfig: false,
       logger: createLogger(createLoggerMessages()),
@@ -471,6 +484,27 @@ describe("desktop auto-update service", () => {
     await service.checkForUpdates();
 
     expect(enabled).toBe(false);
+    expect(updater.feedConfigs).toEqual([]);
+    expect(updater.checkForUpdatesCalls).toBe(0);
+    expect(updater.autoDownload).toBeNull();
+  });
+
+  it("never initializes electron-updater when the build has no update feed", async () => {
+    const updater = new DesktopAutoUpdaterAdapterStub();
+    const service = createDesktopAutoUpdateService({
+      currentVersion: "0.0.1",
+      feedConfig: null,
+      enabled: true,
+      forceDevUpdateConfig: false,
+      logger: createLogger(createLoggerMessages()),
+      now: () => Date.parse(checkedAt),
+      platform: "macos",
+      updater,
+    });
+
+    service.start();
+    await service.checkForUpdates();
+
     expect(updater.feedConfigs).toEqual([]);
     expect(updater.checkForUpdatesCalls).toBe(0);
     expect(updater.autoDownload).toBeNull();
@@ -576,6 +610,7 @@ describe("macOS native preparation", () => {
         .mockImplementation(() => undefined);
       const service = createDesktopAutoUpdateService({
         currentVersion: "0.0.1",
+        feedConfig: testFeedConfig,
         enabled: true,
         forceDevUpdateConfig: false,
         logger: createLogger(createLoggerMessages()),
