@@ -188,7 +188,7 @@ describe("given a reply whose fields disagree with the kinds", () => {
 });
 
 describe("given an item resting on a claim about the world", () => {
-  it("then a rewritten claim is unverified again", async () => {
+  it("then a rewritten claim is unverified again, without the old check's evidence", async () => {
     const bench = harness([]);
     const find = await bench.store.createItem({
       threadId: TARGET.id,
@@ -196,7 +196,10 @@ describe("given an item resting on a claim about the world", () => {
       text: "The deploy script fails on a clean checkout.",
       premise: "the deploy script crashes",
     });
-    await bench.store.updateItem(find.id, { verification: "verified" });
+    await bench.store.updateItem(find.id, {
+      verification: "verified",
+      verificationEvidence: "Ran the deploy script on a clean checkout: it crashed.",
+    });
     const model = createFakeModel([
       modelJson({
         items: [
@@ -217,6 +220,42 @@ describe("given an item resting on a claim about the world", () => {
       "the deploy script fails on a clean checkout",
     );
     expect(rewritten?.verification).toBe("unverified");
+    expect(rewritten?.verificationEvidence).toBeUndefined();
+    expect((await bench.store.getItem(find.id))?.verificationEvidence).toBeUndefined();
+  });
+
+  it("then a claim the reply restates keeps the evidence its check earned", async () => {
+    const bench = harness([]);
+    const find = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "find",
+      text: "The deploy script fails on a clean checkout.",
+      premise: "the deploy script crashes",
+    });
+    const evidence = "Ran the deploy script on a clean checkout: it crashed.";
+    await bench.store.updateItem(find.id, {
+      verification: "verified",
+      verificationEvidence: evidence,
+    });
+    const model = createFakeModel([
+      modelJson({
+        items: [
+          {
+            id: find.id,
+            kind: "find",
+            text: "The deploy script crashes on a clean checkout.",
+            premise: "the deploy script crashes",
+          },
+        ],
+      }),
+    ]);
+
+    await extractThreadItems({ ...bench.deps, model }, TARGET, "reply");
+
+    const rewritten = await bench.store.getItem(find.id);
+    expect(rewritten?.text).toBe("The deploy script crashes on a clean checkout.");
+    expect(rewritten?.verification).toBe("verified");
+    expect(rewritten?.verificationEvidence).toBe(evidence);
   });
 
   it("then a new claim starts unverified", async () => {
