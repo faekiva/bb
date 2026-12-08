@@ -6,10 +6,31 @@ import {
 import { useCallback, useState } from "react";
 import { INBOX_CHANNEL } from "../channels.js";
 import { inboxRpcContract } from "../rpc.js";
-import type { PrAction, PrActionOutput, PrEntry, PrProblem } from "./types.js";
+import type {
+  PrAction,
+  PrActionOutput,
+  PrEntry,
+  PrProblem,
+} from "./types.js";
 
 const NO_ENTRIES: readonly PrEntry[] = [];
 const NO_PROBLEMS: readonly PrProblem[] = [];
+
+export interface PrActionSource {
+  entryFor(itemId: string): PrEntry | undefined;
+  press(itemId: string, action: PrAction): Promise<PrActionOutput>;
+}
+
+export function prActionSource(
+  pullRequests: readonly PrEntry[],
+  press: (itemId: string, action: PrAction) => Promise<PrActionOutput>,
+): PrActionSource {
+  const byItem = new Map(pullRequests.map((entry) => [entry.itemId, entry]));
+  return {
+    entryFor: (itemId) => byItem.get(itemId),
+    press,
+  };
+}
 
 export interface PrsSnapshot {
   status: "loading" | "error" | "ready";
