@@ -10,6 +10,10 @@ import {
   type PluginDatabase,
 } from "../src/store/plugin-storage.js";
 import type { ChangelogEvent, InboxStore, Item } from "../src/store/types.js";
+import {
+  askUserQuestionInteraction,
+  type PickerSpec,
+} from "./picker-fixtures.js";
 
 const START = "2026-12-07T09:00:00.000Z";
 
@@ -30,6 +34,7 @@ export interface Spec {
   environmentId?: string | null;
   workspace?: { path: string; branch: string; state?: Partial<WorkspaceState> };
   interactions?: number;
+  pickers?: PickerSpec[];
   reply?: string | null;
   queuedMessageCount?: number;
   failure?: "provisioning" | null;
@@ -85,6 +90,7 @@ export interface Fixture {
   emitUnarchived: (threadId: string) => Promise<void>;
   setReply: (threadId: string, reply: string) => void;
   setLiveStatus: (threadId: string, status: ThreadStatus) => void;
+  settlePicker: (threadId: string, picker: PickerSpec) => void;
 }
 
 const HOSTS: { harness: { lifecycle: { dispose(): Promise<void> } } }[] = [];
@@ -99,6 +105,17 @@ export async function load(
   const promptsByWorker = new Map<string, string>();
   const workerIds = new Set<string>();
   const replies = new Map<string, string>();
+  const livePickers = new Map<string, unknown[]>();
+  const settledPickers = new Map<string, unknown[]>();
+  for (const spec of specs) {
+    if (spec.pickers === undefined) continue;
+    livePickers.set(
+      spec.id,
+      spec.pickers.map((picker) =>
+        askUserQuestionInteraction({ ...picker, threadId: spec.id }),
+      ),
+    );
+  }
   const prompts: string[] = [];
   const pushes: { pluginId: string; input: Record<string, unknown> }[] = [];
   let forks = 0;
@@ -142,11 +159,27 @@ export async function load(
         },
         interactions: {
           list: async ({ threadId }: { threadId: string }) => {
+            const pickers = livePickers.get(threadId);
+            if (pickers !== undefined) return pickers;
             const spec = byId(threadId);
             const count = spec?.liveInteractions ?? spec?.interactions ?? 0;
             return Array.from({ length: count }, (_, index) => ({
               id: `${threadId}-i${String(index)}`,
             }));
+          },
+          get: async ({
+            threadId,
+            interactionId,
+          }: {
+            threadId: string;
+            interactionId: string;
+          }) => {
+            const found = (settledPickers.get(threadId) ?? []).find(
+              (candidate) =>
+                (candidate as { id: string }).id === interactionId,
+            );
+            if (found === undefined) throw new Error("no such interaction");
+            return found;
           },
         },
         output: async ({ threadId }: { threadId: string }) => {
@@ -391,6 +424,25 @@ export async function load(
     setLiveStatus: (threadId: string, status: ThreadStatus) => {
       const spec = byId(threadId);
       if (spec !== undefined) spec.liveStatus = status;
+    },
+    settlePicker: (threadId: string, picker: PickerSpec) => {
+      const interaction = askUserQuestionInteraction({
+        ...picker,
+        threadId,
+      });
+      const live = (livePickers.get(threadId) ?? []).filter(
+        (candidate) =>
+          (candidate as { id: string }).id !== picker.interactionId,
+      );
+      if (live.length === 0) livePickers.delete(threadId);
+      else livePickers.set(threadId, live);
+      settledPickers.set(threadId, [
+        ...(settledPickers.get(threadId) ?? []).filter(
+          (candidate) =>
+            (candidate as { id: string }).id !== picker.interactionId,
+        ),
+        interaction,
+      ]);
     },
   };
 }
