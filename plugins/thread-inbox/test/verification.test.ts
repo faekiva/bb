@@ -138,6 +138,61 @@ describe("given an item resting on a claim a verifier thread confirmed", () => {
   });
 });
 
+describe("given a verified check whose claim the reply then rewrote", () => {
+  it("then the next attempt spins with no old evidence and settles on its own", async () => {
+    const bench = createBench([
+      verdict("verified", "Loaded https://new.example.test/health: 503."),
+    ]);
+    const item = await bench.claim();
+    await bench.store.updateItem(item.id, {
+      verification: "verified",
+      verificationEvidence: "Loaded https://old.example.test/health: 503.",
+    });
+    await bench.store.updateItem(item.id, {
+      premise: "the new health URL is broken",
+      verification: "unverified",
+      verificationEvidence: null,
+    });
+
+    let duringCheck: Item | undefined;
+    bench.hooks.onCheck = async () => {
+      duringCheck = await bench.store.getItem(item.id);
+    };
+
+    await bench.verifier.verifyPending();
+
+    expect(duringCheck).toMatchObject({ verification: "verifying" });
+    expect(duringCheck?.verificationEvidence).toBeUndefined();
+    const settled = await bench.store.getItem(item.id);
+    expect(settled).toMatchObject({
+      verification: "verified",
+      verificationEvidence: "Loaded https://new.example.test/health: 503.",
+    });
+  });
+
+  it("then evidence a caller forgot to clear cannot ride into the new attempt", async () => {
+    const bench = createBench([
+      verdict("verified", "Loaded https://new.example.test/health: 503."),
+    ]);
+    const item = await bench.claim();
+    await bench.store.updateItem(item.id, {
+      premise: "the new health URL is broken",
+      verification: "unverified",
+      verificationEvidence: "Loaded https://old.example.test/health: 503.",
+    });
+
+    let duringCheck: Item | undefined;
+    bench.hooks.onCheck = async () => {
+      duringCheck = await bench.store.getItem(item.id);
+    };
+
+    await bench.verifier.verifyPending();
+
+    expect(duringCheck).toMatchObject({ verification: "verifying" });
+    expect(duringCheck?.verificationEvidence).toBeUndefined();
+  });
+});
+
 describe("given a claim that does not hold when the verifier uses it", () => {
   it("then the item is dismissed with the check and its evidence in the changelog", async () => {
     const bench = createBench([
