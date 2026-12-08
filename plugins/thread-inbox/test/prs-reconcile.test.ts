@@ -124,7 +124,7 @@ describe("given a pull request that has been merged", () => {
       evidence: "PR #12 merged: Add the PRs tab",
     });
     const kinds = (await store.listEvents()).map((event) => event.kind).sort();
-    expect(kinds).toEqual(["item-closed", "pr-merged"]);
+    expect(kinds).toEqual(["item-closed", "item-created", "pr-merged"]);
     const merged = (await store.listEvents({ kinds: ["pr-merged"] }))[0];
     expect(merged).toMatchObject({
       threadId: "thr-1",
