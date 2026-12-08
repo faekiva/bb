@@ -1,4 +1,5 @@
 import { Icon } from "@/components/ui/icon";
+import { useState } from "react";
 import { PressButton } from "./press-button.js";
 import type { ThreadActions } from "./use-press.js";
 import type { HeldThread, ShelfResurfacing } from "./types.js";
@@ -10,15 +11,58 @@ const SHOWN_IN_THE_INBOX: ReadonlySet<HeldThread["code"]> = new Set([
   "open-pull-request",
 ]);
 
+const HELD_LABELS: Record<HeldThread["code"], string> = {
+  running: "still running",
+  "pending-interaction": "waiting on you",
+  "failed-turn": "last turn failed",
+  "empty-last-reply": "no reply to read",
+  "not-extracted": "reply not read yet",
+  "open-items": "open items",
+  "open-pull-request": "open pull request",
+  "open-descendants": "child still open",
+  "uncommitted-work": "uncommitted work",
+  "unpushed-commits": "unpushed commits",
+  "workspace-unreadable": "checkout unreadable",
+};
+
+const HELD_ORDER: Record<HeldThread["code"], number> = {
+  "uncommitted-work": 0,
+  "unpushed-commits": 1,
+  "workspace-unreadable": 2,
+  "open-descendants": 3,
+  "pending-interaction": 4,
+  "not-extracted": 5,
+  "empty-last-reply": 6,
+  "open-items": 7,
+  "open-pull-request": 8,
+  running: 9,
+  "failed-turn": 10,
+};
+
+const HELD_BEFORE_COLLAPSE = 4;
+
 export function heldForCleanup(
   held: readonly HeldThread[],
 ): HeldThread[] {
   return held.filter((entry) => !SHOWN_IN_THE_INBOX.has(entry.code));
 }
 
+export function heldLabel(code: HeldThread["code"]): string {
+  return HELD_LABELS[code];
+}
+
+export function heldInReadingOrder(held: readonly HeldThread[]): HeldThread[] {
+  return [...held].sort((left, right) => {
+    const byCondition = HELD_ORDER[left.code] - HELD_ORDER[right.code];
+    if (byCondition !== 0) return byCondition;
+    return left.title.localeCompare(right.title);
+  });
+}
+
 export interface HeldThreadsProps {
   held: readonly HeldThread[];
   threadNames: ReadonlyMap<string, string>;
+  readable: (title: string) => string;
   offerThreadIds: ReadonlySet<string>;
   actions: ThreadActions;
   onOpenThreadInbox: (threadId: string) => void;
@@ -27,20 +71,37 @@ export interface HeldThreadsProps {
 export function HeldThreads({
   held,
   threadNames,
+  readable,
   offerThreadIds,
   actions,
   onOpenThreadInbox,
 }: HeldThreadsProps) {
-  const shown = heldForCleanup(held);
+  const [expanded, setExpanded] = useState(false);
+  const shown = heldInReadingOrder(heldForCleanup(held));
   if (shown.length === 0) return null;
+  const collapsible = shown.length > HELD_BEFORE_COLLAPSE;
+  const listed = collapsible && !expanded ? [] : shown;
   return (
     <section aria-label="Held back">
       <h2 className="mb-2 flex items-baseline gap-2 text-2xs font-semibold tracking-wide text-subtle-foreground uppercase">
         Not archived
         <span className="font-normal text-muted-foreground">{shown.length}</span>
+        {collapsible ? (
+          <button
+            type="button"
+            data-held-toggle
+            aria-expanded={expanded}
+            onClick={() => {
+              setExpanded(!expanded);
+            }}
+            className="ml-auto rounded-sm text-2xs font-normal text-muted-foreground normal-case underline-offset-2 hover:text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            {expanded ? "Hide" : `Show ${String(shown.length)}`}
+          </button>
+        ) : null}
       </h2>
       <ul className="space-y-1.5">
-        {shown.map((entry) => (
+        {listed.map((entry) => (
           <li
             key={entry.threadId}
             data-held-thread={entry.threadId}
@@ -55,10 +116,13 @@ export function HeldThreads({
                 }}
                 className="max-w-72 truncate rounded-sm text-xs font-medium text-foreground hover:underline focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"
               >
-                {threadNames.get(entry.threadId) ?? entry.title}
+                {threadNames.get(entry.threadId) ?? readable(entry.title)}
               </button>
-              <span className="text-2xs text-subtle-foreground">
-                {entry.detail}
+              <span
+                data-held-label={entry.code}
+                className="text-2xs text-subtle-foreground"
+              >
+                {heldLabel(entry.code)}
               </span>
             </div>
             <p className="mt-1 text-xs leading-5 text-foreground">
@@ -98,12 +162,14 @@ export function HeldThreads({
 
 export interface ShelfAsksProps {
   resurfacing: readonly ShelfResurfacing[];
+  readable: (title: string) => string;
   actions: ThreadActions;
   onOpenThreadInbox: (threadId: string) => void;
 }
 
 export function ShelfAsks({
   resurfacing,
+  readable,
   actions,
   onOpenThreadInbox,
 }: ShelfAsksProps) {
@@ -131,7 +197,7 @@ export function ShelfAsks({
               />
               <div className="min-w-0 flex-1">
                 <p className="text-xs leading-5 text-foreground">
-                  {entry.title}: {entry.ask.text}
+                  {readable(entry.title)}: {entry.ask.text}
                 </p>
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   {entry.ask.actions.map((action) => (
@@ -148,7 +214,7 @@ export function ShelfAsks({
               </div>
               <button
                 type="button"
-                aria-label={`Open thread ${entry.title}`}
+                aria-label={`Open thread ${readable(entry.title)}`}
                 onClick={() => {
                   onOpenThreadInbox(entry.threadId);
                 }}
