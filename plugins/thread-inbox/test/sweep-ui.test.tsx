@@ -78,6 +78,7 @@ function render(data: Data, subPath = "") {
         changelog_list: () => ({ events: data.events ?? [] }),
         answers_pending: () => ({ answers: [] }),
         find_destinations: () => ({ destinations: [] }),
+        prs_list: () => ({ pullRequests: [], problems: [], checkedAt: AT }),
         sweep_state: () => ({
           ranAt: AT,
           held: data.held ?? [],
