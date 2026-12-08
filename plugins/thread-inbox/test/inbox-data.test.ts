@@ -15,6 +15,7 @@ import {
   verificationEvidenceLabel,
   waitingItems,
 } from "../src/ui/inbox-data.js";
+import type { ThreadItems } from "../src/ui/inbox-data.js";
 import type { InboxItem, InboxThread } from "../src/ui/types.js";
 
 const AT = "2026-01-01T00:00:00.000Z";
@@ -221,6 +222,13 @@ describe("given open items from several threads", () => {
   });
 });
 
+function rowIds(nodes: readonly ThreadItems[]): string[] {
+  return nodes.flatMap((node) => [
+    ...node.items.map((item) => item.id),
+    ...rowIds(node.children),
+  ]);
+}
+
 describe("given a thread whose title is a prompt fragment", () => {
   it("then the label keeps the meaning and drops the mention and the ellipsis", () => {
     expect(
@@ -297,6 +305,124 @@ describe("given a shelved thread holding open items", () => {
 
   it("then a status is never counted as one of its items", () => {
     expect(statusThreads(threads, items)).toEqual([]);
+  });
+});
+
+describe("given a parent thread that reports none of a kind its descendant reports", () => {
+  const threads = [
+    thread("thr-parent", "Parent work"),
+    thread("thr-child", "Child work", "thr-parent"),
+    thread("thr-grandchild", "Grandchild work", "thr-child"),
+  ];
+
+  it("then a parent with no item of that kind still groups its child's item", () => {
+    const groups = groupByKind(
+      [
+        item({
+          id: "i-child-find",
+          threadId: "thr-child",
+          kind: "find",
+          text: "Child find",
+        }),
+      ],
+      threads,
+    );
+
+    expect(groups.map((group) => group.kind)).toEqual(["find"]);
+    expect(groups[0]?.nodes.map((node) => node.thread.id)).toEqual([
+      "thr-parent",
+    ]);
+    expect(groups[0]?.nodes[0]?.items).toEqual([]);
+    expect(groups[0]?.count).toBe(1);
+    expect(groups[0]?.nodes[0]?.count).toBe(1);
+    expect(groups[0]?.nodes[0]?.children[0]?.thread.id).toBe("thr-child");
+    expect(rowIds(groups[0]?.nodes ?? [])).toEqual(["i-child-find"]);
+  });
+
+  it("then an empty thread between two of the same kind keeps one forest and renders each item once", () => {
+    const items = [
+      item({
+        id: "i-parent-find",
+        threadId: "thr-parent",
+        kind: "find",
+        text: "Parent find",
+      }),
+      item({
+        id: "i-grandchild-find",
+        threadId: "thr-grandchild",
+        kind: "find",
+        text: "Grandchild find",
+      }),
+    ];
+
+    const groups = groupByKind(items, threads);
+    const finds = groups[0];
+
+    expect(groups).toHaveLength(1);
+    expect(finds?.nodes.map((node) => node.thread.id)).toEqual(["thr-parent"]);
+    expect(finds?.count).toBe(2);
+    expect(finds?.nodes[0]?.count).toBe(2);
+    expect(finds?.nodes[0]?.children.map((node) => node.thread.id)).toEqual([
+      "thr-child",
+    ]);
+    expect(finds?.nodes[0]?.children[0]?.items).toEqual([]);
+    expect(finds?.nodes[0]?.children[0]?.count).toBe(1);
+    expect(
+      finds?.nodes[0]?.children[0]?.children[0]?.thread.id,
+    ).toBe("thr-grandchild");
+    expect(rowIds(finds?.nodes ?? [])).toEqual([
+      "i-parent-find",
+      "i-grandchild-find",
+    ]);
+  });
+});
+
+describe("given a parent ask the default filter hides and a child ask it keeps", () => {
+  const threads = [
+    thread("thr-parent", "Parent work"),
+    thread("thr-child", "Child work", "thr-parent"),
+  ];
+  const items = [
+    item({
+      id: "i-parent-ask",
+      threadId: "thr-parent",
+      kind: "ask",
+      text: "Which colour should the badge be?",
+    }),
+    item({
+      id: "i-child-ask",
+      threadId: "thr-child",
+      kind: "ask",
+      text: "Which database should the migration use?",
+      blocking: true,
+    }),
+  ];
+
+  it("then the child stays under its parent and only what is shown is counted", () => {
+    const groups = groupByKind(
+      items.filter((entry) => needsMe(entry)),
+      threads,
+    );
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.nodes.map((node) => node.thread.id)).toEqual([
+      "thr-parent",
+    ]);
+    expect(groups[0]?.nodes[0]?.items).toEqual([]);
+    expect(groups[0]?.count).toBe(1);
+    expect(groups[0]?.nodes[0]?.count).toBe(1);
+    expect(rowIds(groups[0]?.nodes ?? [])).toEqual(["i-child-ask"]);
+  });
+
+  it("then showing everything keeps one entry per ask and an exact parent count", () => {
+    const groups = groupByKind(items, threads);
+
+    expect(groups[0]?.count).toBe(2);
+    expect(groups[0]?.nodes[0]?.count).toBe(2);
+    expect(rowIds(groups[0]?.nodes ?? [])).toEqual([
+      "i-parent-ask",
+      "i-child-ask",
+    ]);
   });
 });
 
