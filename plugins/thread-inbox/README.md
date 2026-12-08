@@ -452,6 +452,12 @@ plugin that acts without a press, and it acts on two things only: it closes
 what the world already resolved, and it archives a thread that provably
 finished. Everything else is put in front of the user as a button.
 
+- **A picker's Ask is never stale work.** It is not a stale candidate, so the
+  judge is never asked about it, and the closure path refuses one that somehow
+  reaches it — the live interaction reconciler owns when a picker closes. A row
+  that is waiting on the user can therefore never be closed by age or by a
+  citation, and it keeps its thread held until the answer or the withdrawal
+  arrives.
 - **Stale items close with their evidence, and only evidence it was given.** An
   item open more than a day is judged against what the machine and bb actually
   know: main's commits since it opened (with the paths they touched), a later
@@ -540,8 +546,11 @@ finished. Everything else is put in front of the user as a button.
   provider file, database row or private route is involved, so a provider that
   writes nothing the SDK can read simply produces no item.
 - **A picker's Ask belongs to the picker.** Only `src/pending/sync.ts` creates,
-  rewrites and closes a picker item; extraction may not, and a closed one is
-  never reopened.
+  rewrites and closes a picker item; extraction may not, the daily sweep never
+  judges one (it is not a stale candidate, and `staleRefusal` refuses it again in
+  the closure path), and a closed one is never reopened. A live picker therefore
+  keeps its thread held however old the row gets, and only the user's answer or
+  the card's withdrawal ends it.
 - **Nothing is sent on a press.** `answer_send` schedules and returns; the SDK
   call, and the `answer-sent` / `child-started` event, happen at the end of the
   three-second window. Undo before then means the delivery never runs, so the
