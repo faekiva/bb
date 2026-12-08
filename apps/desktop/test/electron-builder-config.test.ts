@@ -19,10 +19,7 @@ import { dirname, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { describe, expect, it } from "vitest";
-import {
-  createDesktopReleaseInfo,
-  DESKTOP_AUTO_UPDATE_FEED_CONFIG,
-} from "../src/desktop-update-provider.js";
+import { createDesktopReleaseInfo } from "../src/desktop-update-provider.js";
 
 const desktopPackageRoot = process.cwd();
 const require = createRequire(resolve(desktopPackageRoot, "package.json"));
@@ -113,15 +110,18 @@ const electronBuilderConfigSchema = z
     appId: z.string().min(1),
     artifactName: z.string().min(1),
     productName: z.string().min(1),
-    publish: z.tuple([
-      z
-        .object({
-          channel: z.enum(["latest", "nightly"]),
-          provider: z.literal("generic"),
-          url: z.string().min(1),
-        })
-        .passthrough(),
-    ]),
+    // null when BB_DESKTOP_UPDATE_REPOSITORY=none (the fork default).
+    publish: z
+      .tuple([
+        z
+          .object({
+            channel: z.enum(["latest", "nightly"]),
+            provider: z.literal("generic"),
+            url: z.string().min(1),
+          })
+          .passthrough(),
+      ])
+      .nullable(),
     toolsets: z.object({
       appimage: z.literal("1.0.3"),
     }),
@@ -694,20 +694,60 @@ describe("electron-builder signing config", () => {
     );
   });
 
-  it("keeps the updater provider pointed at desktop-latest release assets", async () => {
-    const config = await readStaticConfig();
+  it("ships no update feed when no update repository is configured", async () => {
+    const { config } = await readResolvedConfig({
+      BB_DESKTOP_UPDATE_REPOSITORY: undefined,
+    });
 
-    expect(config.publish[0]).toMatchObject(DESKTOP_AUTO_UPDATE_FEED_CONFIG);
-    expect(DESKTOP_AUTO_UPDATE_FEED_CONFIG.url).toBe(
+    expect(config.publish).toBeNull();
+    expect(createDesktopReleaseInfo("latest", null).updateReleaseBaseUrl).toBe(
+      null,
+    );
+  });
+
+  it("ships no update feed when the update repository is none", async () => {
+    const { config } = await readResolvedConfig({
+      BB_DESKTOP_UPDATE_REPOSITORY: "none",
+    });
+
+    expect(config.publish).toBeNull();
+  });
+
+  it("points the updater at the configured repository's desktop-latest assets", async () => {
+    const { config } = await readResolvedConfig({
+      BB_DESKTOP_UPDATE_REPOSITORY: "get-bb/bb",
+    });
+    const release = createDesktopReleaseInfo("latest", "get-bb/bb");
+
+    expect(release.updateReleaseBaseUrl).toBe(
       "https://github.com/get-bb/bb/releases/download/desktop-latest/",
+    );
+    expect(config.publish).toEqual([
+      {
+        channel: "latest",
+        provider: "generic",
+        url: release.updateReleaseBaseUrl,
+      },
+    ]);
+  });
+
+  it("rejects an update repository that is not owner/repo or none", async () => {
+    const result = await runConfigScript({
+      BB_DESKTOP_UPDATE_REPOSITORY: "https://github.com/get-bb/bb",
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain(
+      "BB_DESKTOP_UPDATE_REPOSITORY must be <owner>/<repo> or none",
     );
   });
 
   it("creates a separate nightly app identity and update feed", async () => {
     const { config } = await readResolvedConfig({
       BB_DESKTOP_RELEASE_CHANNEL: "nightly",
+      BB_DESKTOP_UPDATE_REPOSITORY: "example/bb",
     });
-    const nightlyRelease = createDesktopReleaseInfo("nightly");
+    const nightlyRelease = createDesktopReleaseInfo("nightly", "example/bb");
 
     expect(config.appId).toBe("dev.bb.desktop.nightly");
     expect(config.productName).toBe("bb Nightly");
@@ -721,11 +761,16 @@ describe("electron-builder signing config", () => {
     await expect(
       access(resolve(desktopPackageRoot, "assets/icon-nightly.png")),
     ).resolves.toBeUndefined();
-    expect(config.publish[0]).toEqual({
-      channel: "nightly",
-      provider: "generic",
-      url: nightlyRelease.updateReleaseBaseUrl,
-    });
+    expect(nightlyRelease.updateReleaseBaseUrl).toBe(
+      "https://github.com/example/bb/releases/download/desktop-nightly/",
+    );
+    expect(config.publish).toEqual([
+      {
+        channel: "nightly",
+        provider: "generic",
+        url: nightlyRelease.updateReleaseBaseUrl,
+      },
+    ]);
   });
 
   it("rejects unknown desktop release channels", async () => {
