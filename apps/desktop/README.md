@@ -318,6 +318,12 @@ is baked into the Electron main/preload bundles and selects the nightly product
 identity, yellow icon, and update URLs. Omit the variable (or set it to
 `latest`) for stable and local builds.
 
+`BB_DESKTOP_UPDATE_REPOSITORY` picks the update feed, also at build time:
+`<owner>/<repo>` reads that repository's `desktop-latest` / `desktop-nightly`
+releases, and `none` (the default in this fork) ships no `app-update.yml` and
+turns off both the version check and auto-install. A fork build left pointed
+at `get-bb/bb` would update itself to upstream.
+
 ## macOS signing + notarization
 
 The desktop package is ready for Developer ID signing and Apple notarization.
