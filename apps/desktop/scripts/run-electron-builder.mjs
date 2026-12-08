@@ -38,6 +38,8 @@ const requiredSigningEnvironmentKeys = [
 ];
 
 const printConfigFlag = "--print-config";
+// electron-builder's identity name for an ad-hoc signature.
+const adHocIdentityName = "-";
 
 function envValueIsSet(value) {
   return typeof value === "string" && value.trim().length > 0;
@@ -83,6 +85,10 @@ function logSigningPlan(signingPlan) {
         "macOS code signing enabled; electron-builder will derive the identity from CSC_LINK.",
       );
     }
+  } else if (signingPlan.mode === "adhoc") {
+    console.log(
+      "macOS ad-hoc code signing (CSC_NAME=-): hardened runtime and entitlements, no certificate. Notarization skipped.",
+    );
   } else if (signingPlan.mode === "keychain") {
     console.log(
       "macOS code signing via keychain auto-discovery; artifacts stay unsigned if no identity is installed. Notarization skipped.",
@@ -117,6 +123,10 @@ function autoDiscoveryExplicitlyDisabled(env) {
  *   evaluate every exec in the app's process tree and can stall execs
  *   system-wide. Machines without a signing identity fall back to unsigned
  *   artifacts inside electron-builder.
+ * - "adhoc": no secrets and CSC_NAME=- — sign every nested binary with an
+ *   ad-hoc signature (hardened runtime and entitlements intact) and skip
+ *   notarization. A signed bundle without a certificate, for builds that have
+ *   none but must not ship unsigned.
  * - "disabled": no secrets and CSC_IDENTITY_AUTO_DISCOVERY=false — explicitly
  *   unsigned (the CI path for workflow-artifact-only builds).
  */
@@ -142,6 +152,15 @@ function createSigningPlan(env) {
     );
   }
 
+  const adHoc =
+    envValueIsSet(env.CSC_NAME) && env.CSC_NAME.trim() === adHocIdentityName;
+
+  if (hasAllSigningKeys && adHoc) {
+    throw new Error(
+      "CSC_NAME=- requests an ad-hoc signature, which cannot be notarized; unset CSC_NAME or the signing/notarization secrets.",
+    );
+  }
+
   if (hasAllSigningKeys) {
     return {
       mode: "environment",
@@ -149,6 +168,14 @@ function createSigningPlan(env) {
         ? env.CSC_NAME.trim()
         : undefined,
       notarizationEnabled: true,
+    };
+  }
+
+  if (adHoc) {
+    return {
+      mode: "adhoc",
+      identityName: adHocIdentityName,
+      notarizationEnabled: false,
     };
   }
 
