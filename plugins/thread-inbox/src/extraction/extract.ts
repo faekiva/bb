@@ -1,4 +1,5 @@
 import type { FocusSignal } from "../focus.js";
+import type { ArchivedProbe } from "../lifecycle/archive.js";
 import type { ModelClient } from "../model/client.js";
 import type { ExtractionModels } from "../settings.js";
 import type {
@@ -27,6 +28,7 @@ export interface ExtractionDeps {
   models: () => Promise<ExtractionModels>;
   log?: ExtractionLogger;
   now?: () => Date;
+  archived?: ArchivedProbe;
 }
 
 export interface ExtractionTarget {
@@ -103,6 +105,13 @@ export async function extractThreadItems(
   if (parsed === undefined) {
     deps.log?.warn(
       `extraction for ${target.id}: the model returned no usable JSON; nothing changed`,
+    );
+    return outcome;
+  }
+
+  if (deps.archived !== undefined && (await deps.archived(target.id))) {
+    deps.log?.warn(
+      `extraction for ${target.id}: the thread was archived while its reply was being read; nothing changed`,
     );
     return outcome;
   }

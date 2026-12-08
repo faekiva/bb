@@ -968,3 +968,73 @@ describe("given an extraction that creates items", () => {
     expect(new Set(events.map((event) => event.itemId)).size).toBe(2);
   });
 });
+
+describe("given a thread archived while its reply was being read", () => {
+  it("then the extraction writes nothing for it", async () => {
+    const bench = harness([]);
+    const model = createFakeModel([
+      modelJson({
+        items: [{ kind: "ask", text: "Which database?", blocking: true }],
+      }),
+    ]);
+
+    const outcome = await extractThreadItems(
+      { ...bench.deps, model, archived: async () => true },
+      TARGET,
+      "Which database should this use?",
+    );
+
+    expect(outcome.ran).toBe(false);
+    expect(outcome.created).toBe(0);
+    expect(outcome.newBlockers).toEqual([]);
+    expect(await bench.store.listItems({ status: "all" })).toEqual([]);
+    expect(bench.warnings.join("\n")).toContain("archived");
+  });
+});
+
+describe("given a closed picker Ask and a reply that restates its question", () => {
+  it("then the picker's item stays closed and the restatement is a new non-picker Ask", async () => {
+    const bench = harness([]);
+    const picker = await bench.store.createItem({
+      threadId: TARGET.id,
+      kind: "ask",
+      text: "Database",
+      picker: { interactionId: "pint_1", questionId: "q0" },
+      blocking: true,
+    });
+    await bench.store.closeItem(picker.id, {
+      how: "moot",
+      evidence: "the question was dismissed without an answer",
+    });
+    const model = createFakeModel([
+      modelJson({
+        items: [{ id: picker.id, kind: "ask", text: "Database" }],
+      }),
+    ]);
+
+    const outcome = await extractThreadItems(
+      { ...bench.deps, model },
+      TARGET,
+      "Say go and I will shrink the disk.",
+    );
+
+    expect(outcome.reopened).toBe(0);
+    expect(outcome.created).toBe(1);
+    const items = await bench.store.listItems({
+      threadId: TARGET.id,
+      status: "all",
+    });
+    expect(items.find((item) => item.id === picker.id)).toMatchObject({
+      status: "closed",
+      closure: { how: "moot" },
+    });
+    const restated = items.filter((item) => item.id !== picker.id);
+    expect(restated).toHaveLength(1);
+    expect(restated[0]).toMatchObject({ status: "open", kind: "ask" });
+    expect(restated[0]?.picker).toBeUndefined();
+    expect(await bench.store.listEvents({ kinds: ["item-reopened"] })).toEqual(
+      [],
+    );
+    expect(model.requests[0]?.prompt).not.toContain(picker.id);
+  });
+});
