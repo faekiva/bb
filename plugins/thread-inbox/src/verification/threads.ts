@@ -9,6 +9,7 @@ export interface VerifierRequest {
 }
 
 export interface VerifierThreads {
+  readonly timeoutMs: number;
   check(request: VerifierRequest): Promise<string>;
 }
 
@@ -34,7 +35,9 @@ export class VerifierTimeoutError extends Error {
     partial: string;
     retryPending: boolean;
   }) {
-    const stopped = `the checker was still working after ${minutesOf(args.timeoutMs)}; it was stopped`;
+    const stopped = `the checker was still working after ${windowText(
+      args.timeoutMs,
+    )}; it was stopped`;
     super(
       args.partial === ""
         ? stopped
@@ -53,7 +56,7 @@ export function isVerifierTimeout(
   return error instanceof VerifierTimeoutError;
 }
 
-function minutesOf(timeoutMs: number): string {
+export function windowText(timeoutMs: number): string {
   const minutes = Math.floor(timeoutMs / 60_000);
   return minutes < 1 ? "less than a minute" : `${String(minutes)} min`;
 }
@@ -75,6 +78,8 @@ export function createSdkVerifierThreads(
   const timeoutMs = options.timeoutMs ?? DEFAULT_VERIFIER_TIMEOUT_MS;
 
   return {
+    timeoutMs,
+
     async check({ threadId, itemId, title, prompt }) {
       const sdk = bb.sdk;
       const model = await options.model?.();
