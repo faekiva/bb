@@ -177,4 +177,57 @@ describe("given a thread that finished with nothing waiting on it", () => {
       expect(sentence).not.toContain("undefined");
     }
   });
+
+  it("then a held thread that was never read gets one honest line, not two", () => {
+    const hold = holdOfThread({
+      thread: clean,
+      openItems: [],
+      openDescendants: [],
+    });
+    if (hold === null) throw new Error("a thread with no items must hold");
+
+    const sentence = plainHoldReason(hold);
+
+    expect(sentence).toBe(hold.detail);
+    expect(sentence).not.toContain("never read from a reply");
+    expect(sentence.toLowerCase()).not.toContain("nothing here says");
+    expect(sentence.match(/finished/gu)).toHaveLength(1);
+  });
+
+  it("then an unreadable reply says that once, with no follow-up guess", () => {
+    const hold = holdOfContent({
+      workspace: workspaceState(),
+      lastReply: "   ",
+      interactions: 0,
+    });
+    if (hold === null) throw new Error("an empty reply must hold");
+
+    const sentence = plainHoldReason(hold);
+
+    expect(sentence).toBe(hold.detail);
+    expect(sentence).toContain("No reply could be read from it");
+    expect(sentence).not.toContain("Archiving it would be a guess");
+  });
+
+  it("then a work-holding sentence never repeats its own detail", () => {
+    for (const hold of [
+      {
+        code: "uncommitted-work" as const,
+        detail: "Uncommitted work in bb/work: M src/app.ts",
+      },
+      {
+        code: "unpushed-commits" as const,
+        detail: "Commit that never left the machine: fix: keep the retry",
+      },
+      {
+        code: "workspace-unreadable" as const,
+        detail: "Its checkout could not be read: git could not read it",
+      },
+    ]) {
+      const sentence = plainHoldReason(hold);
+      const clauses = sentence.split(/(?<=\.)\s+/u).filter((part) => part !== "");
+      expect(new Set(clauses).size).toBe(clauses.length);
+      expect(sentence).not.toContain("undefined");
+    }
+  });
 });
