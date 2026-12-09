@@ -5,7 +5,6 @@ import { createFocusRegistry } from "../src/focus.js";
 import {
   createBackfill,
   createExtractionCatchUp,
-  extractionFingerprint,
   failureBackoffMs,
   type AttemptLog,
   type BackfillThread,
@@ -221,28 +220,62 @@ describe("given open threads nobody ever read", () => {
     ).toEqual([["thr-1", "Where thr-1 stands."]]);
   });
 
-  it("then a thread it read is not read again until its reply changes", async () => {
+  it("then a read that yields no Status does not count as extracted", async () => {
     const log = attemptsLog();
-    const model: ModelClient & { prompts: string[] } = {
-      prompts: [],
+    const clock = { at: new Date("2026-12-07T09:00:00.000Z") };
+    const prompts: string[] = [];
+    const model: ModelClient = {
       async complete({ prompt }) {
-        this.prompts.push(prompt);
-        return modelJson({ items: [] });
+        prompts.push(prompt);
+        return modelJson({
+          items: [{ kind: "ask", text: "Which runner should it use?" }],
+        });
       },
     };
-    const replies = new Map([["thr-1", "Nothing to report."]]);
-    const { run } = catchUp(model, replies, { attempts: log });
+    const { run, bench } = catchUp(
+      model,
+      new Map([["thr-1", "I went with the default runner."]]),
+      { attempts: log, now: () => clock.at },
+    );
+
+    const first = await run();
+
+    expect(first).toMatchObject({
+      candidates: 1,
+      attempted: 1,
+      extracted: 0,
+      noStatus: 1,
+      readThreadIds: [],
+    });
+    expect(
+      (await bench.store.listItems({ threadId: "thr-1", status: "all" })).map(
+        (item) => `${item.kind}:${item.status}`,
+      ),
+    ).toEqual(["ask:open"]);
+    expect(log.written.at(-1)?.["thr-1"]?.retryAt).toBeDefined();
+
+    const second = await run();
+
+    expect(second).toMatchObject({ backingOff: 1, attempted: 0 });
+    expect(prompts).toHaveLength(1);
+  });
+
+  it("then a read that leaves a Status is extracted once and only once", async () => {
+    const log = attemptsLog();
+    const model = readingModel();
+    const { run } = catchUp(
+      model,
+      new Map([["thr-1", "Nothing to report."]]),
+      { attempts: log },
+    );
 
     const first = await run();
     const second = await run();
-    replies.set("thr-1", "Actually, one more thing.");
-    const third = await run();
 
-    expect(first.extracted).toBe(1);
-    expect(second).toMatchObject({ candidates: 0, attempted: 0, unchanged: 1 });
-    expect(third.extracted).toBe(1);
-    expect(model.prompts).toHaveLength(2);
-    expect(log.written).toHaveLength(2);
+    expect(first).toMatchObject({ extracted: 1, noStatus: 0 });
+    expect(second).toMatchObject({ candidates: 0, attempted: 0 });
+    expect(model.prompts).toHaveLength(1);
+    expect(log.written.at(-1)).toEqual({});
   });
 
   it("then an empty reply needs no attempt record", async () => {
@@ -260,7 +293,7 @@ describe("given open threads nobody ever read", () => {
     const report = await run();
 
     expect(report).toMatchObject({ candidates: 1, emptyReply: 2, extracted: 1 });
-    expect(Object.keys(log.written[0] ?? {})).toEqual(["thr-2"]);
+    expect(log.written.at(-1)).toEqual({});
     expect(model.prompts).toHaveLength(1);
   });
 
@@ -431,27 +464,19 @@ describe("given open threads nobody ever read", () => {
     expect(first.readThreadIds).not.toContain(second.readThreadIds[0]);
   });
 
-  it("then a thread whose reply changed after it was read is read again", async () => {
+  it("then an attempt recorded without a backoff is retried", async () => {
     const log = attemptsLog({
-      "thr-2": {
-        reply: extractionFingerprint("an older reply"),
-        at: "2026-12-01T00:00:00.000Z",
-      },
+      "thr-1": { at: "2026-12-01T00:00:00.000Z" },
     });
     const { run } = catchUp(
       readingModel(),
-      new Map([
-        ["thr-1", "first reply"],
-        ["thr-2", "second reply"],
-      ]),
+      new Map([["thr-1", "an older reply"]]),
       { attempts: log, limit: 1 },
     );
 
-    const first = await run();
-    const second = await run();
+    const report = await run();
 
-    expect(first.readThreadIds).toEqual(["thr-1"]);
-    expect(second.readThreadIds).toEqual(["thr-2"]);
+    expect(report.readThreadIds).toEqual(["thr-1"]);
   });
 
   it("then a shelved thread is not read", async () => {
