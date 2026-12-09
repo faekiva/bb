@@ -238,6 +238,11 @@ export const BUILTIN_PLUGINS = [
     defaultEnabled: true,
   },
   {
+    name: "context-nudge",
+    pluginId: "bb--context-nudge",
+    defaultEnabled: true,
+  },
+  {
     name: "side-chat",
     pluginId: "side-chat",
     defaultEnabled: true,
