@@ -1,7 +1,6 @@
 import {
   assertNever,
   findTimelineFrontierRow,
-  hasTimelineExplorationIntent,
   type ThreadTimelineViewRow,
   type TimelineViewWorkRow,
   type TimelineWorkSummaryChild,
@@ -40,7 +39,7 @@ function isWorkRowExpandable(row: TimelineViewWorkRow): boolean {
         row.presentation.detail.trim().length > 0
       );
     case "command":
-      return !hasTimelineExplorationIntent(row);
+      return true;
     case "tool":
       return true;
     case "file-read":

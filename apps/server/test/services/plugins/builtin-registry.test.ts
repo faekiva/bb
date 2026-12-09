@@ -49,6 +49,7 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
   "simple-notes",
   "tasks",
   "theme-preview",
+  "thinking-traces",
   "thread-inbox",
   "thread-list",
   "workflows",
