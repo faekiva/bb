@@ -42,6 +42,7 @@ import {
 } from "@get-bb/plugin-sdk/provider-bridge";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { createPiDeltaTranslator } from "../delta-translation.js";
+import { piRateLimitDeltas } from "./rate-limits.js";
 import {
   buildPiSessionParams,
   buildPiTurnOptions,
@@ -429,6 +430,10 @@ function createOnPiEvent(
   return (event) => {
     const threadSession = getCurrentThreadSession(args);
     if (!threadSession) return;
+    if (event.type === "bb_rate_limits") {
+      sendThreadDeltas(args.threadId, piRateLimitDeltas(event.headers));
+      return;
+    }
     emitForSession(args.threadId, "sdk/message", {
       threadId: args.threadId,
       message: event,
