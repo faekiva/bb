@@ -99,7 +99,7 @@ export async function assessThread(
 
 export interface Sweep {
   run(): Promise<SweepReport>;
-  refreshHeld(threadIds: readonly string[]): Promise<HeldThread[]>;
+  refreshHeld(threadIds?: readonly string[] | null): Promise<HeldThread[]>;
 }
 
 function groupByThread(
@@ -281,8 +281,15 @@ export function createSweep(deps: SweepDeps): Sweep {
 
     async refreshHeld(threadIds) {
       const state = await deps.shelf.read();
-      const wanted = new Set(threadIds);
-      if (!state.held.some((entry) => wanted.has(entry.threadId))) {
+      if (state.held.length === 0) return state.held;
+      const wanted =
+        threadIds === undefined || threadIds === null
+          ? null
+          : new Set(threadIds);
+      if (
+        wanted !== null &&
+        !state.held.some((entry) => wanted.has(entry.threadId))
+      ) {
         return state.held;
       }
       const at = now();
@@ -295,31 +302,46 @@ export function createSweep(deps: SweepDeps): Sweep {
         new Map(open.map((thread) => [thread.id, thread.title])),
       );
       const held: HeldThread[] = [];
+      let changed = false;
       for (const entry of state.held) {
-        if (!wanted.has(entry.threadId)) {
+        if (wanted !== null && !wanted.has(entry.threadId)) {
           held.push(entry);
           continue;
         }
         const thread = byId.get(entry.threadId);
-        if (thread === undefined || shelved.has(thread.id)) continue;
+        if (thread === undefined || shelved.has(thread.id)) {
+          changed = true;
+          continue;
+        }
         const assessment = await assessThread(
           { live: deps.live, workspace: deps.workspace },
           thread,
           items.get(thread.id) ?? [],
           subtreeOf(thread.id, open),
         );
-        if (assessment.kind === "free") continue;
+        if (assessment.kind === "free") {
+          changed = true;
+          continue;
+        }
+        const hold = assessment.hold;
+        if (hold.code === entry.code && hold.detail === entry.detail) {
+          held.push(entry);
+          continue;
+        }
+        changed = true;
         held.push({
           threadId: thread.id,
           title: thread.title,
-          code: assessment.hold.code,
-          detail: assessment.hold.detail,
-          reason: plainHoldReason(assessment.hold),
+          code: hold.code,
+          detail: hold.detail,
+          reason: plainHoldReason(hold),
           at: at.toISOString(),
         });
       }
-      await deps.shelf.write({ ...state, held });
-      deps.changed?.();
+      if (changed) {
+        await deps.shelf.write({ ...state, held });
+        deps.changed?.();
+      }
       return held;
     },
   };

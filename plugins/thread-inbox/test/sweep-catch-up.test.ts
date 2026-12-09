@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { BACKFILL_MARKER } from "../src/store/kv.js";
+import { BACKFILL_MARKER, writeSweepState } from "../src/store/kv.js";
+import type { HeldThread } from "../src/ui/types.js";
 import {
   disposeHosts,
   heldReply,
@@ -66,6 +67,73 @@ async function loaded(): Promise<Fixture> {
 
 afterEach(async () => {
   await disposeHosts();
+});
+
+describe("given held cards left over from an older release", () => {
+  const OLD_DETAIL =
+    "Its items were never read from a reply, so nothing here says it is finished.";
+  const OLD_REASON = `${OLD_DETAIL} Nothing here says it is finished.`;
+
+  async function withHeld(held: readonly HeldThread[]): Promise<Fixture> {
+    const fixture = await markBackfilled(await load(specs(), markedModel));
+    await writeSweepState(fixture.bb, {
+      ranAt: held[0]?.at ?? "2026-12-08T10:17:00.991Z",
+      held: [...held],
+      resurfacing: [],
+      resurfacedOn: {},
+    });
+    return fixture;
+  }
+
+  it("then the startup refresh rewrites a stale hold in today's words", async () => {
+    const fixture = await withHeld([
+      {
+        threadId: IDS.empty,
+        title: "Nothing said",
+        code: "not-extracted",
+        detail: OLD_DETAIL,
+        reason: OLD_REASON,
+        at: "2026-12-08T10:17:00.991Z",
+      },
+    ]);
+
+    const service = fixture.harness.behavior.runService("extraction-catch-up");
+    await service.done;
+
+    const held = (await fixture.sweepState()).held;
+    expect(held).toHaveLength(1);
+    expect(held[0]?.code).toBe("empty-last-reply");
+    expect(held[0]?.detail).toBe(
+      "No reply could be read from it, so nothing says it is finished.",
+    );
+    expect(held[0]?.reason).toBe(held[0]?.detail);
+    expect(held[0]?.reason).not.toContain("Its items were never read");
+  });
+
+  it("then a hold that still says the same thing keeps its written reason", async () => {
+    const detail =
+      "No reply could be read from it, so nothing says it is finished.";
+    const fixture = await withHeld([
+      {
+        threadId: IDS.empty,
+        title: "Nothing said",
+        code: "empty-last-reply",
+        detail,
+        reason: "The last turn ended without a reply, so the work state is unknown.",
+        at: "2026-12-08T10:17:00.991Z",
+      },
+    ]);
+
+    const service = fixture.harness.behavior.runService("extraction-catch-up");
+    await service.done;
+
+    const held = (await fixture.sweepState()).held;
+    const entry = held.find((candidate) => candidate.threadId === IDS.empty);
+    expect(entry?.reason).toBe(
+      "The last turn ended without a reply, so the work state is unknown.",
+    );
+    expect(entry?.at).toBe("2026-12-08T10:17:00.991Z");
+  });
 });
 
 describe("given an open thread nobody ever read", () => {
