@@ -1,5 +1,10 @@
 import { getQueuedThreadMessage, listQueuedThreadMessages } from "@bb/db";
-import { threadScope, turnScope, turnRequestEventDataSchema } from "@bb/domain";
+import {
+  threadScope,
+  turnScope,
+  turnRequestEventDataSchema,
+  type ClientTurnRequestId,
+} from "@bb/domain";
 import { groupHostDaemonEvents } from "@bb/host-daemon-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -10,6 +15,7 @@ import { queueChildThreadTurnNotificationBestEffort } from "../../src/services/t
 import { interruptEnvironmentProvisioningForHost } from "../../src/services/environments/environment-engine.js";
 import { failThreadProvisioning } from "../../src/services/threads/thread-provisioning-environment.js";
 import { recordQueuedMessageDrainFailure } from "../../src/services/threads/queue-drain-failure.js";
+import { planTurnEnd } from "../../src/services/threads/turn-end-follow-ups.js";
 import {
   seedQueuedMessage,
   seedEnvironment,
@@ -62,6 +68,30 @@ function parentSystemRequests(harness: TestAppHarness, parentThreadId: string) {
 }
 
 afterEach(() => vi.useRealTimers());
+
+function seedAcceptedTurnInput(
+  harness: TestAppHarness,
+  args: {
+    childId: string;
+    clientRequestId: ClientTurnRequestId;
+    environmentId: string;
+    sequence: number;
+    turnId: string;
+  },
+): void {
+  seedEvent(harness.deps, {
+    threadId: args.childId,
+    environmentId: args.environmentId,
+    providerThreadId: "provider-child-turn",
+    sequence: args.sequence,
+    type: "turn/input/accepted",
+    scope: turnScope(args.turnId),
+    data: {
+      providerThreadId: "provider-child-turn",
+      clientRequestId: args.clientRequestId,
+    },
+  });
+}
 
 async function postChildTurnEvent(
   harness: TestAppHarness,
@@ -213,6 +243,69 @@ describe("child outcomes without provider completion", () => {
       });
     },
   );
+
+  it("keeps a turn that ended because a steer was accepted silent", async () => {
+    await withTestHarness(async (harness) => {
+      const { child, environment } = seedParentAndChild(harness, "active");
+      seedTurnStarted(harness.deps, {
+        environmentId: environment.id,
+        sequence: 1,
+        threadId: child.id,
+        turnId: "child-turn",
+      });
+      for (const [sequence, clientRequestId] of [
+        [2, "creq_abcdefghij"],
+        [3, "creq_kmnpqrstuv"],
+      ] as const) {
+        seedAcceptedTurnInput(harness, {
+          childId: child.id,
+          environmentId: environment.id,
+          clientRequestId,
+          sequence,
+          turnId: "child-turn",
+        });
+      }
+
+      expect(
+        planTurnEnd(harness.deps, {
+          aimedAtByStop: false,
+          failedParentNotificationThreadIds: new Set(),
+          status: "interrupted",
+          thread: child,
+          turnId: "child-turn",
+        }).parentNotifications,
+      ).toHaveLength(0);
+    });
+  });
+
+  it("still reports an interruption the provider did not take a steer into", async () => {
+    await withTestHarness(async (harness) => {
+      const { child, environment } = seedParentAndChild(harness, "active");
+      seedTurnStarted(harness.deps, {
+        environmentId: environment.id,
+        sequence: 1,
+        threadId: child.id,
+        turnId: "child-turn",
+      });
+      seedAcceptedTurnInput(harness, {
+        childId: child.id,
+        environmentId: environment.id,
+        clientRequestId: "creq_abcdefghij",
+        sequence: 2,
+        turnId: "child-turn",
+      });
+
+      expect(
+        planTurnEnd(harness.deps, {
+          aimedAtByStop: false,
+          failedParentNotificationThreadIds: new Set(),
+          status: "interrupted",
+          thread: child,
+          turnId: "child-turn",
+        }).parentNotifications,
+      ).toMatchObject([{ childThreadId: child.id, turnStatus: "interrupted" }]);
+    });
+  });
 
   it("keeps each interruption cause attached to its child in a batch", async () => {
     await withTestHarness(async (harness) => {
