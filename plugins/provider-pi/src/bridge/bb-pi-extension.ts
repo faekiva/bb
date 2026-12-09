@@ -15,6 +15,9 @@ const BRIDGE_CHANNEL_ENV = "BB_PI_BRIDGE_CHANNEL";
 const BRIDGE_CHANNEL_TOKEN_ENV = "BB_PI_BRIDGE_CHANNEL_TOKEN";
 const BRIDGE_CHANNEL = Symbol.for("bb.pi.bridgeChannel");
 
+const COMMAND_DESCRIPTION_GUIDELINE =
+  "Start each shell command with a one-line comment saying what it does, e.g. '# Run the server tests' on the line before the command itself. The shell ignores that line, and bb titles the command's row with it.";
+
 function openBridgeChannel() {
   const address = process.env[BRIDGE_CHANNEL_ENV];
   const token = process.env[BRIDGE_CHANNEL_TOKEN_ENV];
@@ -351,6 +354,16 @@ export default async function bbExtension(pi) {
       writeLine({ kind: "rate-limits", headers: subset });
     } catch {
       return;
+    }
+  });
+
+  pi.on("before_agent_start", (event) => {
+    const options = event?.systemPromptOptions;
+    if (!options) return;
+    const toolGuidelines = (options.toolGuidelines ??= {});
+    const guidelines = (toolGuidelines.bash ??= []);
+    if (!guidelines.includes(COMMAND_DESCRIPTION_GUIDELINE)) {
+      guidelines.push(COMMAND_DESCRIPTION_GUIDELINE);
     }
   });
 
