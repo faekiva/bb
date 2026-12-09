@@ -178,6 +178,9 @@ Each bundled plugin documents its commands and behavior in its own skill.
 - Concurrency limit (builtin): caps running threads overall and per host.
   `bb concurrency-limit status|global|host`; see the `concurrency-limit`
   skill.
+- Context nudge (builtin): reminds an agent, inside its own thread, when its
+  context window crosses 20%, 40%, or 60% used. `bb context-nudge
+  status|send|bands`; see the `context-nudge` skill.
 - Provider usage (builtin): shows provider usage limits for each machine and
   Account Pooler pool in a sidebar footer panel; see the `provider-usage`
   skill.

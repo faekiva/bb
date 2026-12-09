@@ -17,6 +17,7 @@
     "bb-plugin-browser-automation": "workspace:*",
     "bb-plugin-bb--composer": "workspace:*",
     "bb-plugin-concurrency-limit": "workspace:*",
+    "bb-plugin-bb--context-nudge": "workspace:*",
     "bb-plugin-bb-ai": "workspace:*",
     "bb-plugin-connect": "workspace:*",
     "bb-plugin-custom-instructions": "workspace:*",
