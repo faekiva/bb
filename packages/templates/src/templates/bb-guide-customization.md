@@ -113,7 +113,8 @@ in `bb guide machines`; prefer `bb server access` for the route keys.
 - `summarizeShellCommands` (default true; Settings → General → Summarize shell
   commands): false stops titling shell commands that read, list, or search files
   with a summary such as `Searched for X`. Each command row then shows its
-  command and expands to the command and its output.
+  command instead. Either way a command row expands to the command and its
+  output.
 - `confirmThreadArchive` (default true): set false to archive parent and child
   threads in the app without the confirmation popup; the toast still offers
   Undo. CLI and SDK archive calls are always non-interactive.
