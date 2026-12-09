@@ -61,6 +61,21 @@ describe("isRowExpandable", () => {
       expandable: false,
     })),
     {
+      label: "a summarized exploration command row",
+      row: commandRow({
+        activityIntents: [
+          {
+            type: "search",
+            command: "rg -n summarizeShellCommands packages",
+            query: "summarizeShellCommands",
+            path: "packages",
+          },
+        ],
+        command: "rg -n summarizeShellCommands packages",
+      }),
+      expandable: true,
+    },
+    {
       label: "an extension row with detail text",
       row: extensionRow({
         presentation: { ...extensionPresentation, detail: "Echoed **2**" },
