@@ -299,7 +299,7 @@ for the command surface.
 | `confirmThreadArchive`                                                                         | `true`                              | Settings → General → Thread archive confirmation. `false` archives a thread and its children in the app without a confirmation popup; the toast still offers Undo. CLI and SDK archives never prompt.                                                                                                                                                                                                                                                                                                                                          |
 | `confirmDesktopQuit`                                                                           | `true`                              | Settings → General → Ask before quitting. `false` quits the desktop app without asking; see [Desktop quit confirmation](#desktop-quit-confirmation).                                                                                                                                                                                                                                                                                                                                                                                           |
 | `keepHistoryAfterContextClear`                                                                 | `false`                             | Settings → General → Show messages from before a context clear. When `false`, a thread's timeline, conversation outline, and message lookup start at its latest `Context cleared` boundary; `true` keeps earlier messages, which load on scroll and appear in the outline and `bb thread log --message`. Clearing always starts a fresh provider conversation and resets the context meter.                                                                                                                                                    |
-| `summarizeShellCommands`                                                                       | `true`                              | Settings → General → Summarize shell commands. `true` titles a shell command that runs `ls`, `find`, `grep`, `rg`, `cat`, `head`, `tail`, `nl`, or `sed -n` with a summary such as `Searched for X`, and the row does not expand. `false` titles every shell command row with its command (`Running …`, `Ran …`), expands it to the command and its output, and counts it as a command in step summaries. Native read and search tool rows keep their titles.                                                                                  |
+| `summarizeShellCommands`                                                                       | `true`                              | Settings → General → Summarize shell commands. `true` titles a shell command that runs `ls`, `find`, `grep`, `rg`, `cat`, `head`, `tail`, `nl`, or `sed -n` with a summary such as `Searched for X`; expanding the row shows the command and its output. `false` titles every shell command row with its command (`Running …`, `Ran …`) and counts it as a command in step summaries. Native read and search tool rows keep their titles.                                                                                  |
 | `streamerMode`                                                                                 | `false`                             | Settings → General. Hides every `customModels` entry from the web and mobile pickers, `bb provider models`, and `sdk.providers.models`, for example before a screen share. Entries stay in `config.json`; a thread that names a hidden model still runs, and default model resolution keeps the full list, so a provider whose only models are custom still starts. A composer whose stored selection is hidden falls back to the provider default and records it on the next send; reselect the custom model after turning streamer mode off. |
 | `allowFastServiceTier`                                                                         | `true`                              | Settings → Providers. `false` hides the service tier control and runs every new turn at the default tier, including explicit requests for another tier (`fast`, Codex `ultrafast`, or any tier a provider lists), automations, and queued messages. Completed turns and project defaults saved while off keep the default tier.                                                                                                                                                                                                                |
 | `managedBranchPrefix`                                                                          | `bb/`                               | Settings → General → New branch prefix. Prefix for branches bb creates for worktrees and new checkout branches (`bb/fix-login-flow-thr_ab12cd34ef`); empty for none. At most 64 characters and must start a valid git branch name (no space or leading `-`). Existing branches and worktrees keep their names.                                                                                                                                                                                                                                 |
@@ -1522,6 +1522,27 @@ still sleeps the machine. Its settings are an enable switch and an
 all-or-selected host list, set on its autosaving plugin page or with
 `bb keep-awake status|enable|disable` and `bb keep-awake hosts all|<host-id>...`
 (each accepts `--json`).
+
+### Thinking Traces
+
+The builtin Thinking Traces plugin keeps the timeline's thinking traces open,
+for every provider that sends reasoning text, and folds them all again on
+`Ctrl+T` (rebind it in Settings → Keyboard or with
+`bb settings keyboard set plugin:thinking-traces/toggle <shortcut>`). Its only
+setting is `openByDefault` (default `true`), stored on the server so every
+window and device follows it; set it with
+`bb plugin config thinking-traces set openByDefault false`. The thread menu and
+the command palette carry the same switch as **Thinking traces: show open or
+fold**, and a trace toggled by hand keeps that choice until the mode flips. The
+plugin reads bb's timeline markup, so a release that renames the row id
+attribute, the `op:reasoning` row id, or the row's `aria-expanded` toggle turns
+it into a no-op without an error. See the `thinking-traces` skill.
+
+The Pi provider titles a command row with a leading shell comment in the
+command, so agents can say what a command does instead of echoing it
+(`# Run the server tests` on the line before the command). The comment is a
+no-op for the shell and stays out of the displayed command. Claude Code's
+equivalent is `commandDescriptionsEnabled` above.
 
 ### Push notifications
 
