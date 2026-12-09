@@ -6205,6 +6205,30 @@ export function hasStoredManualStopInterruptionAfterSequence(
   );
 }
 
+export function hasStoredSteerAcceptedDuringTurn(
+  db: DbQueryConnection,
+  args: { threadId: string; turnId: string },
+): boolean {
+  const accepted = db
+    .select({
+      clientRequestId: sql<
+        string | null
+      >`json_extract(${events.data}, '$.clientRequestId')`,
+    })
+    .from(sql`${events} INDEXED BY events_thread_turn_type_item_sequence_idx`)
+    .where(
+      and(
+        eq(events.threadId, args.threadId),
+        eq(events.turnId, args.turnId),
+        eq(events.type, "turn/input/accepted"),
+      ),
+    )
+    .groupBy(sql`json_extract(${events.data}, '$.clientRequestId')`)
+    .limit(2)
+    .all();
+  return accepted.length > 1;
+}
+
 export function getLatestStoredThreadInterruptedDataBetweenSequences(
   db: DbQueryConnection,
   args: { afterSequence: number; beforeSequence: number; threadId: string },
