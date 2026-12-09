@@ -35,6 +35,11 @@
     "icon": "Limitation"
   },
   {
+    "id": "bb--context-nudge",
+    "name": "Context nudge",
+    "icon": "Limitation"
+  },
+  {
     "id": "custom-instructions",
     "name": "Custom instructions",
     "icon": "EditFile"
