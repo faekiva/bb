@@ -1127,6 +1127,48 @@ describe("pi delta translation equivalence", () => {
     });
   });
 
+  it("titles a described bash command with its leading comment", () => {
+    const harness = createHarness();
+    harness.translate(loadFixture("agent-start.json"));
+
+    const events = harness.translate(
+      createPiBashStartEvent({
+        toolCallId: "tool-bash-1",
+        command: "# Run the @bb/server tests\npnpm exec turbo run test",
+      }),
+    );
+
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "item/started",
+        item: expect.objectContaining({
+          type: "commandExecution",
+          command: "pnpm exec turbo run test",
+          description: "Run the @bb/server tests",
+        }),
+      }),
+    );
+  });
+
+  it("leaves a bash command without a leading comment as Pi wrote it", () => {
+    const harness = createHarness();
+    harness.translate(loadFixture("agent-start.json"));
+
+    const events = harness.translate(
+      createPiBashStartEvent({
+        toolCallId: "tool-bash-1",
+        command: "pnpm exec turbo run test",
+      }),
+    );
+
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: "item/started",
+        item: expect.not.objectContaining({ description: expect.anything() }),
+      }),
+    );
+  });
+
   it("never fabricates a command item without a cwd, on start or on a close without start", () => {
     const harness = createHarness();
     harness.translate(loadFixture("agent-start.json"));
