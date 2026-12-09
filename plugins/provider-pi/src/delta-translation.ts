@@ -27,6 +27,7 @@ import {
   type ThreadDelta,
   type ThreadEventTokenUsageBreakdown,
 } from "@get-bb/plugin-sdk/provider-bridge";
+import { parsePiCommandDescription } from "./command-description.js";
 import { toCanonicalPiModelId } from "./model-list.js";
 import { piVisibilityMetadata } from "./visibility.js";
 import { runSettlement } from "./bridge/run-settlement.js";
@@ -352,7 +353,15 @@ function classifyPiToolUse(
     if (!command || !cwd) {
       return { type: "tool", tool: toolName, args };
     }
-    return { type: "command", command, cwd };
+    const described = parsePiCommandDescription(command);
+    return {
+      type: "command",
+      command: described.command,
+      cwd,
+      ...(described.description === null
+        ? {}
+        : { description: described.description }),
+    };
   }
 
   if (PI_FILE_CHANGE_TOOL_NAMES.has(toolName)) {
