@@ -332,6 +332,28 @@ export default async function bbExtension(pi) {
     });
   }
 
+  let lastRateLimitHeaders = null;
+
+  pi.on("after_provider_response", (event) => {
+    try {
+      const headers = event && event.headers;
+      if (!headers || typeof headers !== "object") return;
+      const subset = {};
+      for (const [name, value] of Object.entries(headers)) {
+        const lower = name.toLowerCase();
+        if (!lower.startsWith("anthropic-ratelimit-unified-")) continue;
+        if (typeof value === "string") subset[lower] = value;
+      }
+      if (Object.keys(subset).length === 0) return;
+      const signature = JSON.stringify(subset);
+      if (signature === lastRateLimitHeaders) return;
+      lastRateLimitHeaders = signature;
+      writeLine({ kind: "rate-limits", headers: subset });
+    } catch {
+      return;
+    }
+  });
+
   pi.on("session_start", async (_event, ctx) => {
     sessionContext = ctx;
     writeLine({
