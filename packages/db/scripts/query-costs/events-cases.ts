@@ -122,6 +122,7 @@ import {
   getLatestStoredTurnSystemOperationData,
   getStoredTurnStartedSequence,
   hasStoredManualStopInterruptionAfterSequence,
+  hasStoredSteerAcceptedDuringTurn,
   hasStoredThreadCommandFailureSystemErrorForTurn,
 } from "../../src/data/events.js";
 import { noopNotifier } from "../../src/notifier.js";
@@ -1814,6 +1815,14 @@ export const EVENTS_COST_CASES: readonly QueryCostCase[] = [
       hasStoredManualStopInterruptionAfterSequence(db, {
         afterSequence: lastTurn(fixture).requestSequence,
         threadId: fixture.threadId,
+      }),
+  },
+  {
+    name: `${EVENTS}#hasStoredSteerAcceptedDuringTurn`,
+    run: (db, fixture) =>
+      hasStoredSteerAcceptedDuringTurn(db, {
+        threadId: fixture.threadId,
+        turnId: lastTurn(fixture).turnId,
       }),
   },
   {
