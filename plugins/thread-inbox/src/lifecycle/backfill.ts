@@ -113,7 +113,6 @@ export function createBackfill(deps: BackfillDeps): Backfill {
 }
 
 export interface ExtractionAttempt {
-  reply?: string;
   failures?: number;
   retryAt?: string;
   at: string;
@@ -146,23 +145,13 @@ export interface CatchUpReport {
   closed: number;
   beyondLimit: number;
   emptyReply: number;
-  unchanged: number;
+  noStatus: number;
   backingOff: number;
   failed: number;
   readThreadIds: string[];
 }
 
 export type ExtractionCatchUp = () => Promise<CatchUpReport>;
-
-export function extractionFingerprint(reply: string): string {
-  const text = reply.trim();
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= text.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return `${String(text.length)}:${hash.toString(16)}`;
-}
 
 export function failureBackoffMs(failures: number): number {
   const step = Math.max(0, failures - 1);
@@ -193,7 +182,6 @@ function backingOff(
 interface DueThread {
   thread: BackfillThread;
   reply: string;
-  fingerprint: string;
 }
 
 export function createExtractionCatchUp(deps: CatchUpDeps): ExtractionCatchUp {
@@ -212,7 +200,7 @@ export function createExtractionCatchUp(deps: CatchUpDeps): ExtractionCatchUp {
       closed: 0,
       beyondLimit: 0,
       emptyReply: 0,
-      unchanged: 0,
+      noStatus: 0,
       backingOff: 0,
       failed: 0,
       readThreadIds: [],
@@ -251,12 +239,7 @@ export function createExtractionCatchUp(deps: CatchUpDeps): ExtractionCatchUp {
         report.emptyReply += 1;
         continue;
       }
-      const fingerprint = extractionFingerprint(reply);
-      if (prior?.reply === fingerprint) {
-        report.unchanged += 1;
-        continue;
-      }
-      due.push({ thread, reply, fingerprint });
+      due.push({ thread, reply });
     }
 
     report.candidates = due.length;
@@ -268,7 +251,6 @@ export function createExtractionCatchUp(deps: CatchUpDeps): ExtractionCatchUp {
     const chosen = due.slice(0, Math.max(0, limit));
     report.beyondLimit = due.length - chosen.length;
 
-    const runAt = at.toISOString();
     const pending = [...chosen];
     const workers = Array.from(
       { length: Math.max(1, Math.min(concurrency, pending.length)) },
@@ -279,8 +261,8 @@ export function createExtractionCatchUp(deps: CatchUpDeps): ExtractionCatchUp {
           next = pending.shift()
         ) {
           report.attempted += 1;
-          const work = async () =>
-            extractThreadItems(
+          const work = async () => {
+            const outcome = await extractThreadItems(
               deps.extraction,
               {
                 id: next.thread.id,
@@ -289,8 +271,17 @@ export function createExtractionCatchUp(deps: CatchUpDeps): ExtractionCatchUp {
               },
               next.reply,
             );
+            const statuses = outcome.ran
+              ? await deps.store.listItems({
+                  threadId: next.thread.id,
+                  kinds: ["status"],
+                  status: "all",
+                })
+              : [];
+            return { outcome, statuses: statuses.length };
+          };
           try {
-            const outcome =
+            const { outcome, statuses } =
               deps.queue === undefined
                 ? await work()
                 : await deps.queue.run(next.thread.id, work);
@@ -302,7 +293,15 @@ export function createExtractionCatchUp(deps: CatchUpDeps): ExtractionCatchUp {
               );
               continue;
             }
-            written[next.thread.id] = { reply: next.fingerprint, at: runAt };
+            if (statuses === 0) {
+              report.noStatus += 1;
+              written[next.thread.id] = failedAttempt(
+                attempts[next.thread.id],
+                at,
+              );
+              continue;
+            }
+            delete written[next.thread.id];
             report.extracted += 1;
             report.created += outcome.created;
             report.closed += outcome.closed;
@@ -319,12 +318,12 @@ export function createExtractionCatchUp(deps: CatchUpDeps): ExtractionCatchUp {
     );
     await Promise.all(workers);
 
-    if (report.extracted + report.failed > 0) {
+    if (report.extracted + report.noStatus + report.failed > 0) {
       await deps.attempts.write(written);
     }
-    if (report.extracted > 0) {
+    if (report.attempted > 0 || report.emptyReply > 0 || report.backingOff > 0) {
       deps.log.info?.(
-        `thread-inbox catch-up read ${String(report.extracted)} of ${String(report.candidates)} unread threads: ${String(report.created)} items added, ${String(report.closed)} closed, ${String(report.beyondLimit)} left for the next run, ${String(report.failed)} failed`,
+        `thread-inbox catch-up read ${String(report.extracted)} of ${String(report.candidates)} unread threads: ${String(report.created)} items added, ${String(report.closed)} closed, ${String(report.noStatus)} read without a status, ${String(report.emptyReply)} with no reply to read, ${String(report.backingOff)} backing off, ${String(report.beyondLimit)} left for the next run, ${String(report.failed)} failed`,
       );
     }
     return report;

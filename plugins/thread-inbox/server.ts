@@ -334,6 +334,16 @@ export default async function plugin(bb: BbPluginApi) {
     }
   };
 
+  const refreshHeldEntries = async (): Promise<void> => {
+    try {
+      await sweep.refreshHeld();
+    } catch (error: unknown) {
+      bb.log.warn(
+        `thread-inbox could not re-check the threads it holds back: ${errorMessage(error)}`,
+      );
+    }
+  };
+
   bb.events.on("thread.idle", async ({ thread, lastAssistantText }) => {
     const shelved = await shelf.shelved(new Map()).catch(() => null);
     if (shelved === null || !shelved.has(thread.id)) {
@@ -466,6 +476,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.background.service("extraction-catch-up", {
     async start() {
+      await refreshHeldEntries();
       await runCatchUp();
     },
   });
