@@ -277,6 +277,11 @@ export const BUILTIN_PLUGINS = [
     pluginId: "thread-inbox",
     defaultEnabled: true,
   },
+  {
+    name: "thinking-traces",
+    pluginId: "thinking-traces",
+    defaultEnabled: true,
+  },
 ].map((plugin): BundledPluginDefinition => ({
   ...plugin,
   autoInstall: true,
