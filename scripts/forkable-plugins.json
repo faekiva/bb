@@ -10,6 +10,7 @@
     "plugins/bulk-reply",
     "plugins/composer",
     "plugins/concurrency-limit",
+    "plugins/context-nudge",
     "plugins/conductor",
     "plugins/custom-instructions",
     "plugins/docs",
