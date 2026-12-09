@@ -4,6 +4,7 @@ import {
   getStoredTurnStartedSequence,
   getThread,
   hasStoredManualStopInterruptionAfterSequence,
+  hasStoredSteerAcceptedDuringTurn,
   hasStoredThreadCommandFailureSystemErrorForTurn,
   isStoredTurnContextCompactionOnly,
   isTurnAimedAtByEarlierStop,
@@ -115,6 +116,13 @@ function getTurnInterruption(
   return interruption
     ? systemThreadInterruptedEventDataSchema.parse(JSON.parse(interruption))
     : undefined;
+}
+
+function wasTurnSteered(deps: Pick<AppDeps, "db">, args: TurnKey): boolean {
+  return hasStoredSteerAcceptedDuringTurn(deps.db, {
+    threadId: args.threadId,
+    turnId: args.turnId,
+  });
 }
 
 export function addParentTurnNotificationFollowUp(
@@ -253,6 +261,10 @@ export function planTurnEnd(
       interruption?.reason === "manual-stop" ||
       (args.status === "interrupted" &&
         wasTurnManuallyStopped(deps, { threadId: thread.id, turnId }));
+    const steered =
+      args.status === "interrupted" &&
+      interruption === undefined &&
+      wasTurnSteered(deps, { threadId: thread.id, turnId });
     const compactionOnly =
       args.status === "completed" &&
       isStoredTurnContextCompactionOnly(deps.db, {
@@ -262,6 +274,7 @@ export function planTurnEnd(
     if (
       !alreadyHandledByCommandFailure &&
       !manuallyStopped &&
+      !steered &&
       !compactionOnly
     ) {
       addParentTurnNotificationFollowUp({
