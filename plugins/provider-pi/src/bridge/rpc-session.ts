@@ -1079,6 +1079,10 @@ export class PiRpcSession {
       this.ready.resolve();
       return;
     }
+    if (message.kind === "rate-limits") {
+      this.onEvent({ type: "bb_rate_limits", headers: message.headers });
+      return;
+    }
     if (message.kind === "agent-start") {
       if (!this.supportsSettlement) return;
       const previousSettlement = parseSettlementReport(
