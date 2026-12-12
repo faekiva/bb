@@ -1,3 +1,4 @@
+import { ActivityMotion } from "@/components/ui/activity-motion";
 import { Icon } from "@/components/ui/icon";
 import { PR_PHASE_LABELS } from "../prs/types.js";
 import { formatWhen } from "./events.js";
@@ -93,14 +94,12 @@ export function ItemRow({
                 title={verification.note}
                 className="inline-flex items-center gap-1"
               >
-                <Icon
-                  name={verification.icon}
-                  aria-hidden="true"
-                  className={
-                    item.verification === "verifying"
-                      ? "size-3 animate-spin"
-                      : "size-3"
-                  }
+                <ActivityMotion
+                  motion="spin"
+                  active={item.verification === "verifying"}
+                  icon={verification.icon}
+                  iconClassName="size-3"
+                  aria-hidden
                 />
                 {verification.label}
               </span>
