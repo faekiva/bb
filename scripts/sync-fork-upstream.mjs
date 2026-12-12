@@ -219,6 +219,8 @@ function describeContract() {
     ],
     push: "git push --force-with-lease=main:<the report's origin/main sha> origin HEAD:main",
     afterPush: "disable every active GitHub workflow on origin whose file is not .github/workflows/fork-*.yml",
+    escalation:
+      "a refusal that starts the escalation automation exits 0: the escalation thread owns the rebase, and a failed run is retried about a minute later, rebuilding the scratch worktree under it; a refusal that could not start it exits 2",
     checkout:
       "reset --hard <new origin/main> only when the checkout is clean, on main, and holds no commit missing from the new tip",
   };
@@ -430,16 +432,24 @@ function cleanup(context) {
 function triggerEscalation() {
   const automationId = process.env.FORK_SYNC_ESCALATION_AUTOMATION_ID;
   const projectId = process.env.BB_PROJECT_ID;
-  if (!automationId || !projectId) return "escalation not triggered (FORK_SYNC_ESCALATION_AUTOMATION_ID or BB_PROJECT_ID unset)";
+  if (!automationId || !projectId) {
+    return {
+      detail: "escalation not triggered (FORK_SYNC_ESCALATION_AUTOMATION_ID or BB_PROJECT_ID unset)",
+      started: false,
+    };
+  }
   const cli = process.env.BB_CLI ?? "bb";
   const args = ["automation", "run", automationId, "--project", projectId];
   const runId = process.env.BB_AUTOMATION_RUN_ID;
   if (runId) args.push("--idempotency-key", `fork-sync-${runId}`);
   const result = spawnSync(cli, args, { encoding: "utf8" });
   if (result.status === 0) {
-    return `escalation automation ${automationId} started`;
+    return { detail: `escalation automation ${automationId} started`, started: true };
   }
-  return `escalation trigger failed: ${(result.stderr ?? result.error?.message ?? "").trim()}`;
+  return {
+    detail: `escalation trigger failed: ${(result.stderr ?? result.error?.message ?? "").trim()}`,
+    started: false,
+  };
 }
 
 function buildReport(reason, context) {
@@ -473,6 +483,7 @@ function buildReport(reason, context) {
   details.push(`verification: ${contract.verification.join(" | ")}`);
   details.push(`push: ${contract.push}`);
   details.push(`after push: ${contract.afterPush}`);
+  details.push(`escalation: ${contract.escalation}`);
   details.push(`checkout: ${contract.checkout}`);
   details.push(`contract source: node ${SELF_PATH} --describe, in a checkout of origin/main`);
   mkdirSync(dirname(reportPath), { recursive: true });
@@ -562,8 +573,16 @@ if (process.argv.includes("--describe")) {
     if (summary.length > 0) process.stdout.write(`${summary}\n`);
   } catch (error) {
     if (error instanceof Escalate) {
-      process.stdout.write(`${report("FORK SYNC ESCALATED", error.message, context, [triggerEscalation()])}\n`);
-      process.exitCode = 2;
+      const escalation = triggerEscalation();
+      process.stdout.write(
+        `${report("FORK SYNC ESCALATED", error.message, context, [
+          escalation.detail,
+          escalation.started
+            ? "exit: 0, because the escalation thread owns the rebase; a failed run is retried about a minute later, and a retry rebuilds the scratch worktree under that thread"
+            : "exit: 2, because no escalation thread started, so this run must stay visible as a failure",
+        ])}\n`,
+      );
+      process.exitCode = escalation.started ? 0 : 2;
     } else {
       const detail = error instanceof Error ? error.message : String(error);
       process.stdout.write(`${report("FORK SYNC FAILED", `mechanical sync failed: ${detail}`, context)}\n`);
