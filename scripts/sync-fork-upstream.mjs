@@ -364,18 +364,16 @@ function push(context) {
 function originRepoSlug() {
   const url = mustGit(["remote", "get-url", "origin"]).trim();
   const match = url.match(/github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/u);
-  if (match === null) {
-    throw new Escalate(
-      `origin's url is not a GitHub repository, so the fork's workflows cannot be found: ${url}`,
-    );
-  }
-  return `${match[1]}/${match[2]}`;
+  return match === null ? null : `${match[1]}/${match[2]}`;
 }
 
 function disableUpstreamWorkflows() {
   if (dryRun) return "not touched (dry run)";
   const gh = process.env.FORK_SYNC_GH ?? "gh";
   const slug = originRepoSlug();
+  if (slug === null) {
+    return `could not read a GitHub owner/repo from origin's url: ${mustGit(["remote", "get-url", "origin"]).trim()}`;
+  }
   const listed = spawnSync(
     gh,
     ["api", `repos/${slug}/actions/workflows`, "--paginate", "--jq", '.workflows[] | select(.state == "active") | "\\(.id) \\(.path)"'],
