@@ -467,7 +467,7 @@ describe("given claims a verifier has not settled, is checking, confirmed and re
       '[data-verification="verifying"]',
     );
     expect(checking?.textContent).toBe("Checking…");
-    expect(checking?.querySelector(".animate-spin")).toBeTruthy();
+    expect(checking?.querySelector('[data-motion="spin"]')).toBeTruthy();
 
     const verified = rowOf(slot, "i-verified");
     expect(

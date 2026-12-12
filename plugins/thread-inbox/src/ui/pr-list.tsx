@@ -1,3 +1,4 @@
+import { ActivityMotion } from "@/components/ui/activity-motion";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icon";
 import { FORGE_LABELS } from "../filing/types.js";
@@ -36,10 +37,12 @@ export function PrsList({ threadNames, onOpenThreadInbox }: PrsListProps) {
           onClick={prs.refresh}
           className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-2xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60"
         >
-          <Icon
-            name="Repeat"
-            aria-hidden="true"
-            className={prs.refreshing ? "size-3 animate-spin" : "size-3"}
+          <ActivityMotion
+            motion="spin"
+            active={prs.refreshing}
+            icon="Repeat"
+            iconClassName="size-3"
+            aria-hidden
           />
           Refresh
         </button>
