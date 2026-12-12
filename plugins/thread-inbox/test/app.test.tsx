@@ -312,12 +312,12 @@ describe("given a claim the verifier is checking and one it has settled", () => 
     const checking = within(finds)
       .getByText("Checking…")
       .closest('[data-verification="verifying"]');
-    expect(checking?.querySelector(".animate-spin")).toBeTruthy();
+    expect(checking?.querySelector('[data-motion="spin"]')).toBeTruthy();
 
     const verified = within(finds)
       .getByText("Verified")
       .closest('[data-verification="verified"]');
-    expect(verified?.querySelector(".animate-spin")).toBeNull();
+    expect(verified?.querySelector('[data-motion="spin"]')).toBeNull();
     expect(
       within(finds).getByText(
         "Ran the deploy script on a clean checkout: it dropped the lock.",
