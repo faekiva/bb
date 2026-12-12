@@ -361,12 +361,24 @@ function push(context) {
   return "pushed";
 }
 
+function originRepoSlug() {
+  const url = mustGit(["remote", "get-url", "origin"]).trim();
+  const match = url.match(/github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/u);
+  if (match === null) {
+    throw new Escalate(
+      `origin's url is not a GitHub repository, so the fork's workflows cannot be found: ${url}`,
+    );
+  }
+  return `${match[1]}/${match[2]}`;
+}
+
 function disableUpstreamWorkflows() {
   if (dryRun) return "not touched (dry run)";
   const gh = process.env.FORK_SYNC_GH ?? "gh";
+  const slug = originRepoSlug();
   const listed = spawnSync(
     gh,
-    ["api", "repos/{owner}/{repo}/actions/workflows", "--paginate", "--jq", '.workflows[] | select(.state == "active") | "\\(.id) \\(.path)"'],
+    ["api", `repos/${slug}/actions/workflows`, "--paginate", "--jq", '.workflows[] | select(.state == "active") | "\\(.id) \\(.path)"'],
     { cwd: repo, encoding: "utf8" },
   );
   if (listed.status !== 0) {
@@ -379,7 +391,7 @@ function disableUpstreamWorkflows() {
     if (FORK_WORKFLOW_PATTERN.test(path)) continue;
     const result = spawnSync(
       gh,
-      ["api", "-X", "PUT", `repos/{owner}/{repo}/actions/workflows/${id}/disable`],
+      ["api", "-X", "PUT", `repos/${slug}/actions/workflows/${id}/disable`],
       { cwd: repo, encoding: "utf8" },
     );
     (result.status === 0 ? disabled : failed).push(path);
