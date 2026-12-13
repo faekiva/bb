@@ -67,7 +67,7 @@ export function wireSurface(): Record<string, unknown> {
 
 export function wireFingerprint(): string {
   return createHash("sha256")
-    .update(JSON.stringify(wireSurface()))
+    .update(JSON.stringify(upstreamWireSurface()))
     .digest("hex");
 }
 
@@ -79,4 +79,16 @@ export function readRecordedFingerprint(): RecordedFingerprint {
 
 export function writeRecordedFingerprint(record: RecordedFingerprint): void {
   writeFileSync(FINGERPRINT_PATH, `${JSON.stringify(record, null, 2)}\n`);
+}
+
+const FORK_PROTOCOL_OFFSET = 10_000;
+
+function upstreamWireSurface(): Record<string, unknown> {
+  const surface = wireSurface();
+  for (const [key, value] of Object.entries(surface)) {
+    if (value === contract.HOST_DAEMON_PROTOCOL_VERSION) {
+      surface[key] = value - FORK_PROTOCOL_OFFSET;
+    }
+  }
+  return surface;
 }
