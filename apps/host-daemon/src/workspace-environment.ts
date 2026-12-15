@@ -122,13 +122,35 @@ export function parseDirenvExport(
   return env;
 }
 
-function blockedWarning(path: string, stderr: string): string {
+function failureWarning(path: string, stderr: string): string {
   const reason = warningText(stderr);
-  const detail =
-    reason === null
-      ? "direnv could not export this workspace's environment."
-      : `direnv: ${reason}`;
-  return `${detail} bb started without the workspace environment from ${path}/.envrc. Run \`direnv allow\` there to approve it.`;
+  if (reason === null) {
+    return `direnv could not export the environment for ${path}, so bb started without the workspace environment from ${path}/.envrc.`;
+  }
+  if (/is blocked/u.test(reason)) {
+    return `direnv: ${reason}. bb started without the workspace environment from ${path}/.envrc. Run \`direnv allow\` there to approve it.`;
+  }
+  return `direnv: ${reason}. bb started without the workspace environment from ${path}/.envrc.`;
+}
+
+// direnv looks for `.envrc` approval records under the user's config and data
+// directories, so a launch that hands it only a PATH cannot resolve anything.
+const DIRENV_HOME_NAMES = [
+  "HOME",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+] as const;
+
+function direnvEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const resolved: NodeJS.ProcessEnv = { ...env };
+  for (const name of DIRENV_HOME_NAMES) {
+    if (resolved[name] === undefined && process.env[name] !== undefined) {
+      resolved[name] = process.env[name];
+    }
+  }
+  resolved.DIRENV_LOG_FORMAT = "";
+  return resolved;
 }
 
 /**
@@ -141,7 +163,7 @@ export function createWorkspaceEnvironmentResolver(
 ): ResolveWorkspaceEnvironment {
   return async (args) => {
     if (args.environment.mode !== "direnv") return NOTHING;
-    const env = { ...args.env, DIRENV_LOG_FORMAT: "" };
+    const env = direnvEnvironment(args.env);
     const exportDirenv = () =>
       run({
         args: ["export", "json"],
@@ -164,7 +186,7 @@ export function createWorkspaceEnvironmentResolver(
       if (missingCommand(exported.code)) return NOTHING;
     }
     if (exported.code !== 0) {
-      return { env: {}, warning: blockedWarning(args.path, exported.stderr) };
+      return { env: {}, warning: failureWarning(args.path, exported.stderr) };
     }
     const parsed = parseDirenvExport(exported.stdout);
     if (parsed === null) {
