@@ -21,6 +21,7 @@ const PROJECT: EnvironmentProviderCreateContext["project"] = {
   kind: "standard",
   name: "bb",
   gitRemoteUrl: null,
+  workspaceEnvironment: "auto",
   createdAt: 1,
   updatedAt: 1,
 };

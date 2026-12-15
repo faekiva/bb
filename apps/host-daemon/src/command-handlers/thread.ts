@@ -239,6 +239,7 @@ async function resumeThreadRuntimeIfMissing(
     dynamicTools: resumeContext.dynamicTools,
     mcpServers: resumeContext.mcpServers,
     instructionMode: resumeContext.instructionMode,
+    workspaceEnvironment: resumeContext.workspaceEnvironment,
   });
 }
 
@@ -288,6 +289,7 @@ export async function startThread(
       dynamicTools: command.dynamicTools,
       mcpServers: command.mcpServers,
       instructionMode: command.instructionMode,
+      workspaceEnvironment: command.workspaceEnvironment,
       ...(command.fork ? { fork: command.fork } : {}),
     });
     return result;
@@ -329,6 +331,7 @@ export async function prepareThreadRewind(
     dynamicTools: command.dynamicTools,
     mcpServers: command.mcpServers,
     instructionMode: command.instructionMode,
+    workspaceEnvironment: command.workspaceEnvironment,
   });
 }
 
@@ -392,6 +395,7 @@ async function runSubmittedTurn(
     options: command.options,
     contributedEnv: command.resumeContext.contributedEnv,
     instructions: command.resumeContext.instructions,
+    workspaceEnvironment: command.resumeContext.workspaceEnvironment,
   });
   if (result.status === "unconfirmed") {
     throw new CommandDispatchError(
@@ -424,6 +428,7 @@ async function steerSubmittedTurn(
       interrupt,
       contributedEnv: command.resumeContext.contributedEnv,
       instructions: command.resumeContext.instructions,
+      workspaceEnvironment: command.resumeContext.workspaceEnvironment,
     });
 
     if (result.status === "steered") {

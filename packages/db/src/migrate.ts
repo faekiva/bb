@@ -1203,6 +1203,7 @@ function stageQueuedMessageGroups(
 const STAGED_CONNECT_MACHINE_ID_COLUMN = "_bb_connect_machine_id_pending";
 const STAGED_THREAD_STORAGE_DELETED_AT_COLUMN =
   "_bb_thread_storage_deleted_at_pending";
+const STAGED_PROJECT_WORKSPACE_ENV_COLUMN = "_bb_project_workspace_env_pending";
 
 function stageExistingConnectMachineIdColumn(
   db: DbConnection,
@@ -1283,6 +1284,46 @@ function restoreStagedThreadStorageDeletedAtColumn(db: DbConnection): void {
   db.$client.exec(
     `UPDATE threads SET storage_deleted_at = ${STAGED_THREAD_STORAGE_DELETED_AT_COLUMN};
      ALTER TABLE threads DROP COLUMN ${STAGED_THREAD_STORAGE_DELETED_AT_COLUMN};`,
+  );
+}
+
+function stageExistingProjectWorkspaceEnvColumn(
+  db: DbConnection,
+  migrationsFolder: string,
+): boolean {
+  if (
+    !tableExists(db, "__drizzle_migrations") ||
+    !tableExists(db, "projects") ||
+    !columnExists(db, "projects", "workspace_env")
+  ) {
+    return false;
+  }
+  const migration = requireExpectedAppliedMigration(
+    readExpectedAppliedMigrations(migrationsFolder),
+    "0185_project_workspace_env",
+  );
+  if (readAppliedMigrationCreatedAts(db).has(migration.createdAt)) {
+    return false;
+  }
+  db.$client.exec(
+    `ALTER TABLE projects RENAME COLUMN workspace_env TO ${STAGED_PROJECT_WORKSPACE_ENV_COLUMN}`,
+  );
+  return true;
+}
+
+function restoreStagedProjectWorkspaceEnvColumn(db: DbConnection): void {
+  if (!columnExists(db, "projects", STAGED_PROJECT_WORKSPACE_ENV_COLUMN)) {
+    return;
+  }
+  if (!columnExists(db, "projects", "workspace_env")) {
+    db.$client.exec(
+      `ALTER TABLE projects RENAME COLUMN ${STAGED_PROJECT_WORKSPACE_ENV_COLUMN} TO workspace_env`,
+    );
+    return;
+  }
+  db.$client.exec(
+    `UPDATE projects SET workspace_env = ${STAGED_PROJECT_WORKSPACE_ENV_COLUMN};
+     ALTER TABLE projects DROP COLUMN ${STAGED_PROJECT_WORKSPACE_ENV_COLUMN};`,
   );
 }
 
@@ -1475,12 +1516,16 @@ export function migrate(db: DbConnection, options: MigrateOptions = {}): void {
     );
     const stagedThreadStorageDeletedAt =
       stageExistingThreadStorageDeletedAtColumn(db, migrationsFolder);
+    const stagedProjectWorkspaceEnv =
+      stageExistingProjectWorkspaceEnvColumn(db, migrationsFolder);
     try {
       drizzleMigrate(db, { migrationsFolder });
     } finally {
       if (stagedConnectMachineId) restoreStagedConnectMachineIdColumn(db);
       if (stagedThreadStorageDeletedAt)
         restoreStagedThreadStorageDeletedAtColumn(db);
+      if (stagedProjectWorkspaceEnv)
+        restoreStagedProjectWorkspaceEnvColumn(db);
     }
     applyReorderedCleanupMigrations(db, migrationsFolder);
     seedKeepAwakePluginConfiguration(db);

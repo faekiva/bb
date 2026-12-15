@@ -73,6 +73,7 @@ import {
 import { resolveHostPlatform } from "./host-platform.js";
 import type { SkillTreeTransport } from "./skill-trees.js";
 import { writeMachineSuspensionMarker } from "./suspension-marker.js";
+import { createWorkspaceEnvironmentResolver } from "./workspace-environment.js";
 import {
   defaultServerMoveServiceOptions,
   ServerMoveService,
@@ -637,6 +638,7 @@ export async function createHostDaemonApp(
     logger: options.logger,
     shellEnv: options.runtimeShellEnv,
     localAccessToken: options.localAccessToken,
+    resolveWorkspaceEnvironment: createWorkspaceEnvironmentResolver(),
     applyMachineEnvironment: (shell) =>
       machineEnvironment.shellEnvironment(shell),
     onEvent: ({ environmentId, event }) => {
