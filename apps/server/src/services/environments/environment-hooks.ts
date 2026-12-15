@@ -1,6 +1,7 @@
 import {
   finishEnvironmentHookOperation,
   getEnvironmentHookOperation,
+  getProject,
   insertEnvironmentHookOperation,
   restartEnvironmentHookOperation,
 } from "@bb/db";
@@ -15,6 +16,7 @@ import {
   callHostOnlineRpcForWork,
 } from "../hosts/online-rpc.js";
 import { ENVIRONMENT_HOOK_TIMEOUT_MS } from "./environment-hook-timeout.js";
+import { resolveWorkspaceEnvironmentPolicy } from "../threads/thread-runtime-config.js";
 
 const TRANSPORT_GRACE_MS = 6_000;
 
@@ -107,6 +109,11 @@ export async function runEnvironmentHook(
     hostId: args.hostId,
     projectId: args.projectId,
   });
+  const project = getProject(deps.db, args.projectId);
+  const workspaceEnvironment = resolveWorkspaceEnvironmentPolicy({
+    ownsPath: true,
+    workspaceEnvironment: project?.workspaceEnvironment ?? "auto",
+  });
   if (existing === null)
     insertEnvironmentHookOperation(deps.db, {
       id: args.id,
@@ -147,6 +154,7 @@ export async function runEnvironmentHook(
         path: args.path,
         kind: args.kind,
         timeoutMs: ENVIRONMENT_HOOK_TIMEOUT_MS,
+        ...(workspaceEnvironment === undefined ? {} : { workspaceEnvironment }),
       },
     });
     finishEnvironmentHookOperation(deps.db, args.id, {

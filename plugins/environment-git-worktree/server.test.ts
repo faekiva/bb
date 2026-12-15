@@ -43,6 +43,7 @@ const PROJECT: Project = {
   kind: "standard",
   name: "bb",
   gitRemoteUrl: null,
+  workspaceEnvironment: "auto",
   createdAt: 1,
   updatedAt: 1,
 };

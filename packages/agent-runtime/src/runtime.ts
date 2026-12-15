@@ -66,6 +66,7 @@ import type {
   AgentRuntimeExecutionOptions,
   AgentRuntimeOptions,
   AgentRuntimeSkillRoot,
+  AgentRuntimeWorkspaceEnvironment,
   ReapedIdleProviderSession,
   RunTurnResult,
 } from "./types.js";
@@ -230,6 +231,8 @@ interface ThreadRuntimeConfig {
   providerId: string;
   promptedProviderThreadId: string | null;
   sessionRestorable: boolean;
+  workspaceEnvironment?: AgentRuntimeWorkspaceEnvironment;
+  workspaceEnvironmentWarning: string | null;
 }
 
 interface RuntimeParsedMessageArgs {
@@ -1270,6 +1273,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     entries: ResolvedThreadEnvironmentEntry[];
     providerThreadId: string;
     threadId: string;
+    workspaceEnvironmentWarning?: string | null;
   }): void {
     options.onEvent({
       type: "provider.env-resolved",
@@ -1278,6 +1282,16 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       entries: args.entries,
       scope: { kind: "thread" },
     });
+    if (args.workspaceEnvironmentWarning) {
+      options.onEvent({
+        type: "provider/warning",
+        threadId: args.threadId,
+        providerThreadId: args.providerThreadId,
+        category: "config",
+        summary: args.workspaceEnvironmentWarning,
+        scope: { kind: "thread" },
+      });
+    }
     for (const contribution of args.droppedContributions) {
       options.onEvent({
         type: "provider/warning",
@@ -1338,18 +1352,30 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     return options.localAccessToken?.() ?? null;
   }
 
-  function resolveRuntimeThreadEnvironment(args: {
+  async function resolveRuntimeThreadEnvironment(args: {
     adapter: { acceptsHttpMcpServers: boolean };
     mcpServers: readonly AgentRuntimeMcpServer[];
     contributedEnv: readonly AgentRuntimeContributedEnvEntry[];
     environmentId: string;
     projectId?: string;
     threadId: string;
-  }): {
+    workspaceEnvironment?: AgentRuntimeWorkspaceEnvironment;
+  }): Promise<{
     droppedContributions: DroppedThreadEnvironmentContribution[];
     envVars: Record<string, string>;
     entries: ResolvedThreadEnvironmentEntry[];
-  } {
+    workspaceEnvironmentWarning: string | null;
+  }> {
+    const workspaceEnvironment =
+      args.workspaceEnvironment ??
+      threadRuntimeConfigs.get(args.threadId)?.workspaceEnvironment;
+    const previousWarning =
+      threadRuntimeConfigs.get(args.threadId)?.workspaceEnvironmentWarning ??
+      null;
+    const resolvedWorkspace = await resolveWorkspaceEnvironmentEnv({
+      environment: workspaceEnvironment,
+      threadId: args.threadId,
+    });
     const resolved = resolveThreadEnvironment({
       baseShellEnv: options.shellEnv,
       contributedEnv: args.contributedEnv,
@@ -1360,12 +1386,18 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         threadId: args.threadId,
       }),
       threadId: args.threadId,
+      workspaceEnv: resolvedWorkspace?.env,
     });
-    if (!args.adapter.acceptsHttpMcpServers) return resolved;
-    return {
+    const warning = resolvedWorkspace?.warning ?? null;
+    const completed = {
       ...resolved,
+      workspaceEnvironmentWarning: warning === previousWarning ? null : warning,
+    };
+    if (!args.adapter.acceptsHttpMcpServers) return completed;
+    return {
+      ...completed,
       envVars: {
-        ...resolved.envVars,
+        ...completed.envVars,
         ...localAccessEnvironment({
           mcpServers: args.mcpServers,
           baseShellEnv: options.shellEnv,
@@ -1373,6 +1405,29 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         }),
       },
     };
+  }
+
+  async function resolveWorkspaceEnvironmentEnv(args: {
+    environment: AgentRuntimeWorkspaceEnvironment | undefined;
+    threadId: string;
+  }): Promise<{ env: Record<string, string>; warning: string | null } | null> {
+    const resolve = options.resolveWorkspaceEnvironment;
+    if (args.environment === undefined || resolve === undefined) return null;
+    try {
+      return await resolve({
+        environment: args.environment,
+        env: { ...(options.env ?? process.env), ...(options.shellEnv ?? {}) },
+        path: options.workspacePath,
+      });
+    } catch (error) {
+      options.onStderr?.(
+        `Reading the workspace environment for thread "${args.threadId}" failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        args.threadId,
+      );
+      return null;
+    }
   }
 
   function emitTranslatedEvents(args: EmitTranslatedEventsArgs): void {
@@ -1690,6 +1745,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       dynamicTools,
       mcpServers = [],
       instructionMode = "append",
+      workspaceEnvironment,
       fork,
     }) {
       return runThreadOperation({
@@ -1715,13 +1771,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             options: execOpts,
             providerId,
           });
-          const resolvedEnvironment = resolveRuntimeThreadEnvironment({
+          const resolvedEnvironment = await resolveRuntimeThreadEnvironment({
             adapter: proc.adapter,
             mcpServers: mcpServers,
             contributedEnv,
             environmentId,
             projectId,
             threadId,
+            workspaceEnvironment,
           });
           const sessionMcpServers = resolveSessionMcpServers({
             adapter: proc.adapter,
@@ -1752,6 +1809,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             providerId,
             promptedProviderThreadId: null,
             sessionRestorable: false,
+            workspaceEnvironment,
+            workspaceEnvironmentWarning:
+              resolvedEnvironment.workspaceEnvironmentWarning,
           });
 
           const providerExecutionContext = toProviderExecutionContext({
@@ -1827,6 +1887,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               entries: resolvedEnvironment.entries,
               providerThreadId: resolved,
               threadId,
+              workspaceEnvironmentWarning:
+                resolvedEnvironment.workspaceEnvironmentWarning,
             });
             emitDroppedMcpServers({
               dropped: sessionMcpServers.dropped,
@@ -1880,6 +1942,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       dynamicTools,
       mcpServers = [],
       instructionMode = "append",
+      workspaceEnvironment,
     }) {
       const existing = stagedThreadRewinds.get(leaseId);
       if (existing !== undefined) {
@@ -1926,13 +1989,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           let retainedForDiscard = false;
           let providerThreadIdForCleanup: string | undefined;
           try {
-            const resolvedEnvironment = resolveRuntimeThreadEnvironment({
+            const resolvedEnvironment = await resolveRuntimeThreadEnvironment({
               adapter: proc.adapter,
               mcpServers: mcpServers,
               contributedEnv,
               environmentId,
               projectId,
               threadId,
+              workspaceEnvironment,
             });
             const rewindMcpServers = resolveSessionMcpServers({
               adapter: proc.adapter,
@@ -2068,6 +2132,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       dynamicTools,
       mcpServers = [],
       instructionMode = "append",
+      workspaceEnvironment,
     }) {
       return runThreadOperation({
         threadId,
@@ -2102,13 +2167,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               `Cannot resume thread "${threadId}" on "${providerId}": provider thread "${providerThreadId}" is already hosted by thread "${ownerThreadId}"`,
             );
           }
-          const resolvedEnvironment = resolveRuntimeThreadEnvironment({
+          const resolvedEnvironment = await resolveRuntimeThreadEnvironment({
             adapter: proc.adapter,
             mcpServers: mcpServers,
             contributedEnv,
             environmentId,
             projectId,
             threadId,
+            workspaceEnvironment,
           });
           const sessionMcpServers = resolveSessionMcpServers({
             adapter: proc.adapter,
@@ -2141,6 +2207,9 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               ? providerThreadId
               : null,
             sessionRestorable: false,
+            workspaceEnvironment,
+            workspaceEnvironmentWarning:
+              resolvedEnvironment.workspaceEnvironmentWarning,
           });
 
           recordProviderThreadIdentity(proc, threadId, providerThreadId);
@@ -2172,6 +2241,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               entries: resolvedEnvironment.entries,
               providerThreadId: adapterCommand.providerThreadId,
               threadId,
+              workspaceEnvironmentWarning:
+                resolvedEnvironment.workspaceEnvironmentWarning,
             });
             return { providerThreadId: adapterCommand.providerThreadId };
           }
@@ -2201,6 +2272,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               entries: resolvedEnvironment.entries,
               providerThreadId: resolved,
               threadId,
+              workspaceEnvironmentWarning:
+                resolvedEnvironment.workspaceEnvironmentWarning,
             });
             emitDroppedMcpServers({
               dropped: sessionMcpServers.dropped,
@@ -2226,6 +2299,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       options: execOpts,
       contributedEnv,
       instructions,
+      workspaceEnvironment,
     }) {
       return runThreadOperation({
         threadId,
@@ -2250,13 +2324,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           }
           const resolvedContributedEnv =
             contributedEnv ?? currentConfig.contributedEnv;
-          const resolvedEnvironment = resolveRuntimeThreadEnvironment({
+          const resolvedEnvironment = await resolveRuntimeThreadEnvironment({
             adapter: proc.adapter,
             mcpServers: currentConfig.mcpServers,
             contributedEnv: resolvedContributedEnv,
             environmentId: currentConfig.environmentId,
             projectId: currentConfig.projectId,
             threadId,
+            workspaceEnvironment,
           });
           const environmentChanged = !environmentRecordsEqual(
             currentConfig.envVars,
@@ -2343,13 +2418,21 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             contributedEnv: resolvedContributedEnv,
             envVars: resolvedEnvironment.envVars,
             options: execOpts,
+            workspaceEnvironment,
+            workspaceEnvironmentWarning:
+              resolvedEnvironment.workspaceEnvironmentWarning,
           });
-          if (environmentChanged) {
+          if (
+            environmentChanged ||
+            resolvedEnvironment.workspaceEnvironmentWarning !== null
+          ) {
             emitResolvedProviderEnvironment({
               droppedContributions: resolvedEnvironment.droppedContributions,
               entries: resolvedEnvironment.entries,
               providerThreadId,
               threadId,
+              workspaceEnvironmentWarning:
+                resolvedEnvironment.workspaceEnvironmentWarning,
             });
           }
           return { status };
@@ -2368,6 +2451,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       interrupt,
       contributedEnv,
       instructions,
+      workspaceEnvironment,
     }) {
       return runThreadOperation({
         threadId,
@@ -2413,13 +2497,14 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
           }
           const resolvedContributedEnv =
             contributedEnv ?? currentConfig.contributedEnv;
-          const resolvedEnvironment = resolveRuntimeThreadEnvironment({
+          const resolvedEnvironment = await resolveRuntimeThreadEnvironment({
             adapter: proc.adapter,
             mcpServers: currentConfig.mcpServers,
             contributedEnv: resolvedContributedEnv,
             environmentId: currentConfig.environmentId,
             projectId: currentConfig.projectId,
             threadId,
+            workspaceEnvironment,
           });
           const environmentChanged = !environmentRecordsEqual(
             currentConfig.envVars,
@@ -2473,13 +2558,21 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
               contributedEnv: resolvedContributedEnv,
               envVars: resolvedEnvironment.envVars,
               options: execOpts,
+              workspaceEnvironment,
+              workspaceEnvironmentWarning:
+                resolvedEnvironment.workspaceEnvironmentWarning,
             });
-            if (environmentChanged) {
+            if (
+              environmentChanged ||
+              resolvedEnvironment.workspaceEnvironmentWarning !== null
+            ) {
               emitResolvedProviderEnvironment({
                 droppedContributions: resolvedEnvironment.droppedContributions,
                 entries: resolvedEnvironment.entries,
                 providerThreadId,
                 threadId,
+                workspaceEnvironmentWarning:
+                  resolvedEnvironment.workspaceEnvironmentWarning,
               });
             }
           } catch (error) {
