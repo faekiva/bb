@@ -229,7 +229,7 @@ function createAutomationServiceBb() {
             kind: personal ? ("personal" as const) : ("standard" as const),
             name: personal ? "Personal" : "Test Project",
             gitRemoteUrl: null,
-            workspaceEnvironment: "auto",
+            workspaceEnvironment: "auto" as const,
             createdAt: 1,
             updatedAt: 1,
             sources,
