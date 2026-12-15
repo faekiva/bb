@@ -47,6 +47,7 @@ import {
   getThreadEventScopeTurnId,
   parseStoredThreadEvent,
   threadEventTypeValues,
+  turnRequestEventDataSchema,
 } from "@bb/domain";
 import {
   afterCommit,
@@ -6396,6 +6397,7 @@ export function hasStoredSteerAcceptedDuringTurn(
       clientRequestId: sql<
         string | null
       >`json_extract(${events.data}, '$.clientRequestId')`,
+      sequence: sql<number>`max(${events.sequence})`,
     })
     .from(sql`${events} INDEXED BY events_thread_turn_type_item_sequence_idx`)
     .where(
@@ -6408,7 +6410,36 @@ export function hasStoredSteerAcceptedDuringTurn(
     .groupBy(sql`json_extract(${events.data}, '$.clientRequestId')`)
     .limit(2)
     .all();
-  return accepted.length > 1;
+  if (accepted.length > 1) return true;
+  const keys: ThreadClientTurnRequestKey[] = [];
+  for (const row of accepted) {
+    const requestId = clientTurnRequestIdSchema.safeParse(row.clientRequestId);
+    if (!requestId.success) continue;
+    keys.push({
+      acceptedSequence: row.sequence,
+      requestId: requestId.data,
+      threadId: args.threadId,
+    });
+  }
+  return listStoredClientTurnRequestRowsByKeys(db, { keys }).some((row) =>
+    turnRequestAimedAtRunningTurn(row.data),
+  );
+}
+
+function turnRequestAimedAtRunningTurn(data: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(data);
+  } catch {
+    return false;
+  }
+  const request = turnRequestEventDataSchema.safeParse(parsed);
+  if (!request.success) return false;
+  const { target } = request.data;
+  return (
+    target.kind === "steer" ||
+    (target.kind === "auto" && target.expectedTurnId !== null)
+  );
 }
 
 export function getLatestStoredThreadInterruptedDataBetweenSequences(

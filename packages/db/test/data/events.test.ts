@@ -34,6 +34,7 @@ import {
   getLatestStoredConversationOutlineSequence,
   getLastStoredTurnRequestEvent,
   getLatestThreadSequence,
+  hasStoredSteerAcceptedDuringTurn,
   insertEvents,
   listContextWindowUsageRows,
   listLatestThreadStateEventRowsByKinds,
@@ -1655,6 +1656,91 @@ describe("events", () => {
         threadId: thread.id,
       }),
     ).toEqual([{ sequence: 9 }, { sequence: 6 }]);
+  });
+
+  describe("steer acceptance during an interrupted turn", () => {
+    const setupSteers = () => {
+      const { db, thread } = setup();
+      const request = (
+        sequence: number,
+        requestId: string,
+        target: { kind: "new-turn" } | { kind: "auto"; expectedTurnId: string },
+      ): InsertEventInput => ({
+        threadId: thread.id,
+        sequence,
+        type: "client/turn/requested",
+        ...threadEventFields,
+        data: JSON.stringify({
+          direction: "outbound",
+          initiator: "user",
+          request: { method: "turn/start", params: {} },
+          requestId,
+          source: "tell",
+          senderThreadId: null,
+          input: textInput(`request ${sequence}`),
+          target,
+          execution: {
+            model: "gpt-5",
+            permissionMode: "full",
+            reasoningLevel: "medium",
+            serviceTier: "default",
+            source: "client/turn/requested",
+          },
+        }),
+      });
+      const accepted = (
+        sequence: number,
+        clientRequestId: string,
+        turnId: string,
+      ): InsertEventInput => ({
+        threadId: thread.id,
+        sequence,
+        type: "turn/input/accepted",
+        scope: turnScope(turnId),
+        providerThreadId: "provider-1",
+        itemId: null,
+        itemKind: null,
+        parentToolCallId: null,
+        data: JSON.stringify({ clientRequestId, providerThreadId: "provider-1" }),
+      });
+      const steer = (turnId: string) =>
+        hasStoredSteerAcceptedDuringTurn(db, { threadId: thread.id, turnId });
+      return { accepted, db, request, steer };
+    };
+
+    it("counts a request aimed at the running turn when nothing started it", () => {
+      const { accepted, db, request, steer } = setupSteers();
+      insertEvents(db, noopNotifier, [
+        request(1, "creq_aaaaaaaa", { kind: "new-turn" }),
+        request(2, "creq_bbbbbbbbbb", {
+          kind: "auto",
+          expectedTurnId: "turn-1",
+        }),
+        accepted(3, "creq_bbbbbbbbbb", "turn-1"),
+      ]);
+
+      expect(steer("turn-1")).toBe(true);
+    });
+
+    it("does not count the request that asked for a new turn", () => {
+      const { accepted, db, request, steer } = setupSteers();
+      insertEvents(db, noopNotifier, [
+        request(1, "creq_aaaaaaaa", { kind: "new-turn" }),
+        accepted(2, "creq_aaaaaaaa", "turn-1"),
+      ]);
+
+      expect(steer("turn-1")).toBe(false);
+    });
+
+    it("counts two accepted requests whose request events were pruned", () => {
+      const { accepted, db, steer } = setupSteers();
+      insertEvents(db, noopNotifier, [
+        accepted(1, "creq_aaaaaaaa", "turn-1"),
+        accepted(2, "creq_bbbbbbbbbb", "turn-1"),
+      ]);
+
+      expect(steer("turn-1")).toBe(true);
+    });
   });
 
   it("loads timeline event windows with sequence bounds and exclusions", () => {
