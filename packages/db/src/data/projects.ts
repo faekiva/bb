@@ -10,6 +10,7 @@ import {
   placeholder,
 } from "drizzle-orm";
 import { PERSONAL_PROJECT_ID } from "@bb/domain";
+import type { WorkspaceEnvironmentPolicy } from "@bb/domain";
 import type {
   DbConnection,
   DbQueryConnection,
@@ -276,6 +277,7 @@ export function ensurePersonalProject(db: DbConnection) {
 
 export interface UpdateProjectInput {
   name?: string;
+  workspaceEnvironment?: WorkspaceEnvironmentPolicy;
 }
 
 export function setProjectGitRemoteUrlIfMissing(

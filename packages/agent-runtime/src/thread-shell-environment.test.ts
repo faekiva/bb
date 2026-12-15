@@ -75,4 +75,44 @@ describe("resolveThreadEnvironment", () => {
         .map(({ name }) => name),
     ).toEqual(["ANTHROPIC_BASE_URL"]);
   });
+
+  it("lets the workspace's .envrc fill gaps but never override bb's own configuration", () => {
+    const result = resolveThreadEnvironment({
+      baseShellEnv: { PATH: "/usr/bin", BB_SERVER_URL: "http://127.0.0.1:3334" },
+      workspaceEnv: {
+        PATH: "/dev-shell/bin:/usr/bin",
+        GLEAM_HOME: "/dev-shell/gleam",
+        BB_THREAD_ID: "from-envrc",
+      },
+      contributedEnv: [
+        {
+          name: "GLEAM_HOME",
+          value: "/configured/gleam",
+          source: { core: "project-environment" },
+          reason: "Project environment variable",
+          recordValue: false,
+        },
+      ],
+      environmentId: "env-1",
+      projectId: "project-1",
+      threadId: "thread-1",
+    });
+
+    expect(result.envVars).toMatchObject({
+      PATH: "/dev-shell/bin:/usr/bin",
+      GLEAM_HOME: "/configured/gleam",
+      BB_THREAD_ID: "thread-1",
+    });
+    expect(result.entries).toEqual(
+      expect.arrayContaining([
+        { name: "PATH", source: { core: "workspace-environment" } },
+        {
+          name: "GLEAM_HOME",
+          source: { core: "project-environment" },
+          reason: "Project environment variable",
+        },
+        { name: "BB_THREAD_ID", source: "shell" },
+      ]),
+    );
+  });
 });
