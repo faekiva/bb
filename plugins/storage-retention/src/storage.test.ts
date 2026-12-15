@@ -1354,6 +1354,7 @@ it("counts distinct live managed worktrees for machine projects, including empty
     name,
     kind: "standard" as const,
     gitRemoteUrl: null,
+    workspaceEnvironment: "auto",
     createdAt: 0,
     updatedAt: 0,
     sources: [
@@ -1569,6 +1570,7 @@ it("finds worktrees created outside BB, removes only safe ones in bulk, and forc
             name: "work",
             kind: "standard" as const,
             gitRemoteUrl: null,
+            workspaceEnvironment: "auto",
             createdAt: 0,
             updatedAt: 0,
             sources: [

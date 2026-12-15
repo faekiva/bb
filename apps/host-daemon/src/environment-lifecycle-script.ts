@@ -37,6 +37,7 @@ export interface RunSetupScriptArgs {
   shellPath?: string;
   env?: NodeJS.ProcessEnv;
   contributedEnv?: readonly HostDaemonContributedEnvEntry[];
+  workspaceEnv?: Readonly<Record<string, string>>;
   onProgress?: ProgressCallback;
   signal?: AbortSignal;
 }
@@ -177,6 +178,7 @@ async function runLifecycleScript(
     args.contributedEnv ?? [],
     {
       ...(args.env ?? process.env),
+      ...(args.workspaceEnv ?? {}),
       ...(args.shellPath !== undefined ? { PATH: args.shellPath } : {}),
     },
     true,

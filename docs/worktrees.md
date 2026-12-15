@@ -114,7 +114,9 @@ Contract:
 - The script runs with `env bash`, working directory set to the new worktree.
 - It gets the daemon's sanitized environment overlaid with your login shell's
   environment (including its `PATH`), plus the variables you configured for the
-  machine and project. Teardown gets the same environment.
+  machine and project, and the workspace environment the project's `.envrc`
+  defines (see [Workspace environment](configuration.md#workspace-environment)).
+  Teardown gets the same environment.
 - In a new worktree, setup starts while the thread's title, and so its branch
   name, is still being generated: HEAD is detached at the base, and bb creates
   the branch alongside setup. The branch exists before the agent starts. Don't
