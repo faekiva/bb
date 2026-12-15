@@ -1,0 +1,10 @@
+{
+  "protocolBumps": 1,
+  "wireSurfaceExports": ["hostDaemonWorkspaceEnvironmentSchema"],
+  "wireSurfaceProperties": ["workspaceEnvironment"],
+  "optionalFieldEntries": {
+    "hostDaemonCommandSchema.resumeContext.workspaceEnvironment": "a thread's resume context asks the daemon to read the workspace's own shell setup only when the project's workspace-environment policy is auto; a project set to off sends nothing, and the session runs with the shell's environment alone.",
+    "hostDaemonCommandSchema.workspaceEnvironment": "an environment.hook.run asks the daemon to read the workspace's own shell setup only when the project's workspace-environment policy is auto; a project set to off sends nothing, and the hook runs with the shell's environment alone.",
+    "hostDaemonOnlineRpcCommandSchema.workspaceEnvironment": "the same environment.hook.run workspace environment as hostDaemonCommandSchema.workspaceEnvironment, on the online RPC transport: absent exactly when the project's policy is off."
+  }
+}
