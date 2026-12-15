@@ -31,6 +31,7 @@ async function createHost(
             kind: "standard" as const,
             name: "Test Project",
             gitRemoteUrl: null,
+            workspaceEnvironment: "auto",
             createdAt: 1,
             updatedAt: 1,
             deletedAt: null,
