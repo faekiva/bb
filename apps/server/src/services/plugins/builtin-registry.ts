@@ -297,6 +297,11 @@ export const BUILTIN_PLUGINS = [
     pluginId: "thinking-traces",
     defaultEnabled: true,
   },
+  {
+    name: "neuralwatt-ai",
+    pluginId: "bb--neuralwatt-ai",
+    defaultEnabled: true,
+  },
 ].map((plugin): BundledPluginDefinition => ({
   ...plugin,
   autoInstall: true,
