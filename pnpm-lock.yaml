@@ -2165,6 +2165,9 @@ importers:
       bb-plugin-workflows:
         specifier: workspace:*
         version: link:../../plugins/workflows
+      bb-plugin-bb--neuralwatt-ai:
+        specifier: workspace:*
+        version: link:../../plugins/neuralwatt-ai
 
   packages/client-core:
     dependencies:
