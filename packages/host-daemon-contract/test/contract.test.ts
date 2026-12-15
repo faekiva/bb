@@ -671,6 +671,8 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "as dynamicTools.mcpFallback: set only on a plugin tool source's tool, absent on every other tool.",
   "hostDaemonCommandSchema.resumeContext.dynamicTools.namespace":
     "as dynamicTools.namespace: stripped by the server for machine commands, absent in practice.",
+  "hostDaemonCommandSchema.resumeContext.workspaceEnvironment":
+    "a thread's resume context asks the daemon to read the workspace's own shell setup only when the project's workspace-environment policy is auto; a project set to off sends nothing, and the session runs with the shell's environment alone.",
   "hostDaemonCommandSchema.dynamicTools.presentation":
     "a dynamic tool declares a row presentation only when its plugin wrote one; absence means bb renders the call with the standard tool name and the plugin's branding glyph.",
   "hostDaemonCommandSchema.dynamicTools.presentation.badge":
@@ -751,8 +753,12 @@ const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {
     "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
   "hostDaemonOnlineRpcCommandSchema.sharedSkillRoots.user.skipIfManifest":
     "a provider-native root names a vendor-plugin marker file only when the plugin that knows that vendor layout declares one; absence means every skill-shaped directory under the root is a skill, and core names no vendor path itself.",
+  "hostDaemonOnlineRpcCommandSchema.workspaceEnvironment":
+    "the same environment.hook.run workspace environment as hostDaemonCommandSchema.workspaceEnvironment, on the online RPC transport: absent exactly when the project's policy is off.",
   "hostDaemonCommandSchema.targetPath":
     "project.clone omits targetPath when the daemon should derive its default checkout location for the project.",
+  "hostDaemonCommandSchema.workspaceEnvironment":
+    "an environment.hook.run asks the daemon to read the workspace's own shell setup only when the project's workspace-environment policy is auto; a project set to off sends nothing, and the hook runs with the shell's environment alone.",
   "hostDaemonOnlineRpcCommandSchema.expectedSha256":
     "host.write_file may omit expectedSha256 for unconditional writes; a hash is the compare-and-swap guard and null means create-only.",
   "hostDaemonOnlineRpcCommandSchema.ifNoneMatch":
