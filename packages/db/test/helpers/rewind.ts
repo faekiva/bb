@@ -301,6 +301,17 @@ export function dropUsersSchema(db: DbConnection): void {
   restoreThreadsBeforeUsers(db);
   rebuildWithoutUserColumn(db, "access_credentials", "user_id");
   rebuildWithoutUserColumn(db, "queued_thread_messages", "sender_user_id");
+  dropProjectWorkspaceEnvironmentColumn(db);
+}
+
+function dropProjectWorkspaceEnvironmentColumn(db: DbConnection): void {
+  const columns = db.$client
+    .prepare<[], { name: string }>("PRAGMA table_info(projects)")
+    .all()
+    .map((column) => column.name);
+  if (columns.includes("workspace_env")) {
+    db.$client.exec("ALTER TABLE projects DROP COLUMN workspace_env");
+  }
 }
 
 export function dropAccessCredentialsTable(db: DbConnection): void {
