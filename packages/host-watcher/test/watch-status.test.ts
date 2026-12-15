@@ -735,6 +735,7 @@ describe("watchWorkspaceStatus", () => {
         "**/node_modules/**",
         "**/.cache/**",
         "**/__pycache__/**",
+        "**/.direnv/**",
         ".turbo",
         "coverage",
       ]);
@@ -788,6 +789,7 @@ describe("watchWorkspaceStatus", () => {
         "**/node_modules/**",
         "**/.cache/**",
         "**/__pycache__/**",
+        "**/.direnv/**",
         "node_modules",
       ]);
     } finally {
@@ -1232,6 +1234,7 @@ describe("watchWorkspaceStatus", () => {
         "**/node_modules/**",
         "**/.cache/**",
         "**/__pycache__/**",
+        "**/.direnv/**",
       ]);
     } finally {
       await stopWatching();
