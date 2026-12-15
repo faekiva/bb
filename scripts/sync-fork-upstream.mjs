@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +24,7 @@ const GENERATED_PATHS = [
 ];
 const AGENTS_PATH = "AGENTS.md";
 const SELF_PATH = "scripts/sync-fork-upstream.mjs";
+const FORK_OVERLAY_PATH = "scripts/fork-protocol.json";
 const GENERATED_TRAILER = "Fork-Sync-Generated: protocol";
 const FORK_WORKFLOW_PATTERN = /^\.github\/workflows\/fork-[^/]+\.ya?ml$/u;
 const PROTOCOL_OFFSET = 10_000;
@@ -113,16 +121,91 @@ function generateProtocol(source, upstreamVersion, target) {
   );
 }
 
-function generateContractTest(source, upstreamVersion, target) {
+function parseForkOverlay(source, label) {
+  let parsed;
+  try {
+    parsed = JSON.parse(source);
+  } catch {
+    throw new Escalate(`${label} is not valid JSON`);
+  }
+  const bumps = parsed?.protocolBumps;
+  if (!Number.isInteger(bumps) || bumps < 0) {
+    throw new Escalate(`${label} must declare a non-negative integer protocolBumps`);
+  }
+  const names = (key) => {
+    const value = parsed?.[key];
+    if (
+      !Array.isArray(value) ||
+      value.some((item) => typeof item !== "string" || item.length === 0)
+    ) {
+      throw new Escalate(`${label} must declare ${key} as an array of non-empty strings`);
+    }
+    return value;
+  };
+  const entries = parsed?.optionalFieldEntries;
+  if (
+    typeof entries !== "object" ||
+    entries === null ||
+    Array.isArray(entries) ||
+    Object.values(entries).some(
+      (reason) => typeof reason !== "string" || reason.trim().length === 0,
+    )
+  ) {
+    throw new Escalate(
+      `${label} must declare optionalFieldEntries as a map of field path to reason`,
+    );
+  }
+  return {
+    protocolBumps: bumps,
+    wireSurfaceExports: names("wireSurfaceExports"),
+    wireSurfaceProperties: names("wireSurfaceProperties"),
+    optionalFieldEntries: entries,
+  };
+}
+
+function renderOptionalFieldEntries(entries) {
+  return Object.keys(entries)
+    .sort()
+    .map((key) => `  ${JSON.stringify(key)}:\n    ${JSON.stringify(entries[key])},`)
+    .join("\n");
+}
+
+function withForkOptionalFields(source, entries) {
+  const anchor =
+    "const INTENTIONAL_OPTIONAL_HOST_DAEMON_FIELDS: Record<string, string> = {\n";
+  if (Object.keys(entries).length === 0) return source;
+  const parts = source.split(anchor);
+  if (parts.length !== 2) {
+    throw new Escalate(
+      `generating the fork's protocol files: expected exactly one ${anchor.trim()} declaration in ${CONTRACT_TEST_PATH}`,
+    );
+  }
+  return `${parts[0]}${anchor}${renderOptionalFieldEntries(entries)}\n${parts[1]}`;
+}
+
+function generateContractTest(source, upstreamVersion, target, overlay) {
+  const withAllowlist = withForkOptionalFields(source, overlay.optionalFieldEntries);
   const pattern = new RegExp(
     `^(\\s*)expect\\(contract\\.isCompatibleHostDaemonProtocolVersion\\(${upstreamVersion}\\)\\)\\.toBe\\(true\\);$`,
     "mu",
   );
-  if (!pattern.test(source)) return source;
+  if (!pattern.test(withAllowlist)) return withAllowlist;
+  const rejected = [
+    `${upstreamVersion}`,
+    ...(overlay.protocolBumps > 0
+      ? [grouped(PROTOCOL_OFFSET + upstreamVersion)]
+      : []),
+  ];
+  const assertions = rejected
+    .map(
+      (version) =>
+        `$1expect(contract.isCompatibleHostDaemonProtocolVersion(${version})).toBe(false);`,
+    )
+    .join("\n");
   return replaceOnce(
-    source,
+    withAllowlist,
     pattern,
-    `$1expect(contract.isCompatibleHostDaemonProtocolVersion(${upstreamVersion})).toBe(false);\n$1expect(contract.isCompatibleHostDaemonProtocolVersion(${grouped(target)})).toBe(true);`,
+    `${assertions}\n$1expect(contract.isCompatibleHostDaemonProtocolVersion(${grouped(target)})).toBe(true);`,
     `compatibility assertion for ${upstreamVersion} in ${CONTRACT_TEST_PATH}`,
   );
 }
@@ -137,7 +220,7 @@ function generateFingerprint(source, upstreamVersion, target) {
   return `${JSON.stringify({ ...record, protocolVersion: target }, null, 2)}\n`;
 }
 
-function generateWireFingerprint(source) {
+function generateWireFingerprint(source, overlay) {
   const withCall = replaceOnce(
     source,
     /\.update\(JSON\.stringify\(wireSurface\(\)\)\)/u,
@@ -147,31 +230,68 @@ function generateWireFingerprint(source) {
   return `${withCall.trimEnd()}
 
 const FORK_PROTOCOL_OFFSET = ${grouped(PROTOCOL_OFFSET)};
+const FORK_PROTOCOL_BUMPS = ${overlay.protocolBumps};
+const FORK_WIRE_EXPORTS: readonly string[] = ${JSON.stringify(overlay.wireSurfaceExports)};
+const FORK_WIRE_PROPERTIES: readonly string[] = ${JSON.stringify(overlay.wireSurfaceProperties)};
 
 function upstreamWireSurface(): Record<string, unknown> {
-  const surface = wireSurface();
-  for (const [key, value] of Object.entries(surface)) {
-    if (value === contract.HOST_DAEMON_PROTOCOL_VERSION) {
-      surface[key] = value - FORK_PROTOCOL_OFFSET;
-    }
+  const surface: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(wireSurface())) {
+    if (FORK_WIRE_EXPORTS.includes(key)) continue;
+    surface[key] =
+      value === contract.HOST_DAEMON_PROTOCOL_VERSION
+        ? value - FORK_PROTOCOL_OFFSET - FORK_PROTOCOL_BUMPS
+        : withoutForkProperties(value);
   }
   return surface;
+}
+
+function withoutForkProperties(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((entry) => withoutForkProperties(entry));
+  }
+  if (typeof value !== "object" || value === null) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (key === "properties" && typeof entry === "object" && entry !== null) {
+      const kept = Object.fromEntries(
+        Object.entries(withoutForkProperties(entry) as Record<string, unknown>).filter(
+          ([name]) => !FORK_WIRE_PROPERTIES.includes(name),
+        ),
+      );
+      if (Object.keys(kept).length > 0) out[key] = kept;
+      continue;
+    }
+    if (key === "required" && Array.isArray(entry)) {
+      const kept = entry.filter(
+        (name) => !FORK_WIRE_PROPERTIES.includes(String(name)),
+      );
+      if (kept.length > 0) out[key] = kept;
+      continue;
+    }
+    out[key] = withoutForkProperties(entry);
+  }
+  return out;
 }
 `;
 }
 
-function generatedFiles(ref, cwd) {
+function generatedFiles(ref, cwd, overlay) {
   const read = (path) => mustGit(["show", `${ref}:${path}`], cwd);
   const upstreamVersion = readProtocolVersion(read(PROTOCOL_PATH), `${ref}:${PROTOCOL_PATH}`);
-  const target = PROTOCOL_OFFSET + upstreamVersion;
+  const target = PROTOCOL_OFFSET + upstreamVersion + overlay.protocolBumps;
   return {
     upstreamVersion,
     target,
+    protocolBumps: overlay.protocolBumps,
     files: new Map([
       [PROTOCOL_PATH, generateProtocol(read(PROTOCOL_PATH), upstreamVersion, target)],
-      [CONTRACT_TEST_PATH, generateContractTest(read(CONTRACT_TEST_PATH), upstreamVersion, target)],
+      [
+        CONTRACT_TEST_PATH,
+        generateContractTest(read(CONTRACT_TEST_PATH), upstreamVersion, target, overlay),
+      ],
       [FINGERPRINT_PATH, generateFingerprint(read(FINGERPRINT_PATH), upstreamVersion, target)],
-      [WIRE_FINGERPRINT_PATH, generateWireFingerprint(read(WIRE_FINGERPRINT_PATH))],
+      [WIRE_FINGERPRINT_PATH, generateWireFingerprint(read(WIRE_FINGERPRINT_PATH), overlay)],
     ]),
   };
 }
@@ -190,10 +310,11 @@ function commitGenerated(cwd, generated, upstreamTip) {
     `Pin the fork's host-daemon protocol to ${grouped(generated.target)}`,
     "",
     `Generated by ${SELF_PATH} from upstream ${upstreamTip.slice(0, 9)} (protocol ${generated.upstreamVersion}):`,
-    `${grouped(PROTOCOL_OFFSET)} + upstream's version in protocol.ts and protocol-fingerprint.json,`,
-    "the bare upstream version asserted incompatible in the contract test, and the",
-    "wire fingerprint hashed with the offset removed so upstream's recorded sha256 holds.",
-    "The next sync drops this commit and generates it again from upstream's files.",
+    `${grouped(PROTOCOL_OFFSET)} + upstream's version + the ${generated.protocolBumps} bump(s) declared in ${FORK_OVERLAY_PATH}, in protocol.ts and protocol-fingerprint.json,`,
+    "the bare upstream version asserted incompatible in the contract test with the fork's own",
+    `optional-field reasons from ${FORK_OVERLAY_PATH}, and the wire fingerprint hashed with the`,
+    "fork's declared exports, properties and protocol offset removed so upstream's recorded",
+    "sha256 holds. The next sync drops this commit and generates it again from upstream's files.",
     "",
     GENERATED_TRAILER,
   ].join("\n");
@@ -210,7 +331,7 @@ function describeContract() {
       `${AGENTS_PATH}: take the fork's side; the fork owns that file`,
       "any other path: escalate, because the fork edits it and upstream changed it, so the merge is a real one",
     ],
-    protocolRule: `HOST_DAEMON_PROTOCOL_VERSION = ${grouped(PROTOCOL_OFFSET)} + upstream's value, recorded the same in protocol-fingerprint.json; the contract test asserts the bare upstream value false and the fork's value true`,
+    protocolRule: `HOST_DAEMON_PROTOCOL_VERSION = ${grouped(PROTOCOL_OFFSET)} + upstream's value + the fork's declared bumps in ${FORK_OVERLAY_PATH}, recorded the same in protocol-fingerprint.json; the contract test asserts the bare upstream value false and carries the fork's own optional-field reasons from that overlay; the wire fingerprint removes the fork's declared exports, declared properties and both offsets so upstream's recorded sha256 holds`,
     verification: [
       "git log --no-merges upstream/main..HEAD holds the fork's previous non-generated commits plus one generated commit",
       "git diff --name-only upstream/main..HEAD names no file outside what the fork changed before the rebase, plus the generated paths",
@@ -507,7 +628,11 @@ function main(context) {
     mustGit(["rev-list", "--count", "origin/main..upstream/main"]).trim(),
   );
   if (behind === 0) return "";
-  const generated = generatedFiles(context.upstreamTip, repo);
+  const overlay = parseForkOverlay(
+    mustGit(["show", `origin/main:${FORK_OVERLAY_PATH}`]),
+    `origin/main's ${FORK_OVERLAY_PATH}`,
+  );
+  const generated = generatedFiles(context.upstreamTip, repo, overlay);
   context.upstreamVersion = generated.upstreamVersion;
   context.targetVersion = generated.target;
   context.forkVersion = readProtocolVersion(
@@ -516,7 +641,7 @@ function main(context) {
   );
   if (context.forkVersion > context.targetVersion) {
     throw new Escalate(
-      `the fork's protocol ${context.forkVersion} is ahead of ${grouped(PROTOCOL_OFFSET)} + upstream's ${context.upstreamVersion}; the fork bumped it for its own wire change, which the generator cannot express`,
+      `the fork's protocol ${context.forkVersion} is ahead of ${grouped(PROTOCOL_OFFSET)} + upstream's ${context.upstreamVersion} + the ${overlay.protocolBumps} bump(s) declared in ${FORK_OVERLAY_PATH}; raise protocolBumps there with the wire change that justified the fork's bump`,
     );
   }
   const base = mustGit(["merge-base", "origin/main", "upstream/main"]).trim();
@@ -562,7 +687,14 @@ if (process.argv.includes("--describe")) {
   process.stdout.write(`${JSON.stringify(describeContract(), null, 2)}\n`);
 } else if (process.argv.includes("--write-protocol")) {
   const ref = process.env.FORK_SYNC_UPSTREAM_REF ?? "upstream/main";
-  const generated = generatedFiles(ref, process.cwd());
+  const generated = generatedFiles(
+    ref,
+    process.cwd(),
+    parseForkOverlay(
+      readFileSync(join(process.cwd(), FORK_OVERLAY_PATH), "utf8"),
+      FORK_OVERLAY_PATH,
+    ),
+  );
   writeGenerated(process.cwd(), generated);
   process.stdout.write(
     `wrote ${GENERATED_PATHS.join(", ")} for protocol ${grouped(generated.target)} from ${ref}\n`,
