@@ -14,6 +14,7 @@ import {
 } from "../environment-lifecycle-script.js";
 
 import { inspectWorkspaceProcesses } from "../workspace-processes.js";
+import { createWorkspaceEnvironmentResolver } from "../workspace-environment.js";
 
 interface HookOutcome {
   active: boolean;
@@ -70,13 +71,25 @@ export async function runEnvironmentHook(
     async (): Promise<Record<string, never>> => {
       const run = command.kind === "setup" ? runSetupScript : runTeardownScript;
       try {
+        const baseEnv = {
+          ...process.env,
+          ...options.runtimeManager.getShellEnv(),
+        };
+        const workspaceEnvironment = command.workspaceEnvironment
+          ? await createWorkspaceEnvironmentResolver()({
+              environment: command.workspaceEnvironment,
+              env: baseEnv,
+              path: command.path,
+            })
+          : null;
         await run({
           workspacePath: command.path,
           contributedEnv: command.contributedEnv,
-          env: { ...process.env, ...options.runtimeManager.getShellEnv() },
+          env: baseEnv,
           timeoutMs: command.timeoutMs,
           shellPath: options.runtimeManager.getShellEnv().PATH,
           signal: controller.signal,
+          workspaceEnv: workspaceEnvironment?.env,
           onProgress: (entry) =>
             options.emitEnvironmentHookProgress?.({
               type: "environment.hook.progress",

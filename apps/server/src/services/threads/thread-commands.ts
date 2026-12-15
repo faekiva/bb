@@ -376,6 +376,9 @@ export async function buildThreadStartCommand(
     injectedSkillSources: runtimeContext.injectedSkillSources,
     instructionMode: runtimeContext.instructionMode,
     threadStoragePath: runtimeContext.threadStoragePath,
+    ...(runtimeContext.workspaceEnvironment === undefined
+      ? {}
+      : { workspaceEnvironment: runtimeContext.workspaceEnvironment }),
     ...(args.fork ? { fork: args.fork } : {}),
   };
 }
@@ -431,6 +434,9 @@ function buildPreparedTurnSubmitCommandPayload(
       contributedEnv: args.runtimeContext.contributedEnv,
       injectedSkillSources: args.runtimeContext.injectedSkillSources,
       instructionMode: args.runtimeContext.instructionMode,
+      ...(args.runtimeContext.workspaceEnvironment === undefined
+        ? {}
+        : { workspaceEnvironment: args.runtimeContext.workspaceEnvironment }),
     },
   };
 }
