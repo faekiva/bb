@@ -205,4 +205,58 @@ esac`,
     expect(resolved.env).toEqual({});
     expect(resolved.warning).toContain("could not read");
   });
+
+  it("reports a direnv failure that is not a blocked .envrc without the allow advice", async () => {
+    const workspace = await scratchWorkspace();
+    const fake = await fakeDirenv(
+      workspace,
+      `case "$1" in
+  export)
+    printf "direnv: error couldn't find a configuration directory for direnv\\n" >&2
+    exit 1
+    ;;
+esac`,
+    );
+    const resolve = createWorkspaceEnvironmentResolver(
+      runWorkspaceEnvironmentCommand,
+    );
+
+    const resolved = await resolve({
+      environment: { allow: true, mode: "direnv" },
+      env: fake.env,
+      path: fake.workspace,
+    });
+
+    expect(resolved.env).toEqual({});
+    expect(resolved.warning).toContain("configuration directory");
+    expect(resolved.warning).not.toContain("direnv allow");
+  });
+
+  it("gives direnv the user's home directories even when the launch passes only a PATH", async () => {
+    const workspace = await scratchWorkspace();
+    const fake = await fakeDirenv(
+      workspace,
+      `case "$1" in
+  export)
+    if [ -n "\${HOME:-}" ] && [ -n "\${XDG_CONFIG_HOME:-}" ]; then
+      printf '{"FOO":"bar"}\\n'
+    else
+      printf "direnv: error couldn't find a configuration directory for direnv\\n" >&2
+      exit 1
+    fi
+    ;;
+esac`,
+    );
+    const resolve = createWorkspaceEnvironmentResolver(
+      runWorkspaceEnvironmentCommand,
+    );
+
+    const resolved = await resolve({
+      environment: { allow: false, mode: "direnv" },
+      env: { PATH: fake.env.PATH, XDG_CONFIG_HOME: "/home/user/.config" },
+      path: fake.workspace,
+    });
+
+    expect(resolved).toEqual({ env: { FOO: "bar" }, warning: null });
+  });
 });
