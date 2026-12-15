@@ -12,6 +12,7 @@ interface ThreadShellEnvironmentArgs {
 
 interface BuildThreadShellEnvironmentArgs extends ThreadShellEnvironmentArgs {
   baseShellEnv: AgentRuntimeShellEnvironment | undefined;
+  workspaceEnv?: Readonly<Record<string, string>>;
 }
 
 export function buildThreadShellEnvironment(
@@ -19,6 +20,7 @@ export function buildThreadShellEnvironment(
 ): Record<string, string> {
   return {
     ...(args.baseShellEnv ?? {}),
+    ...(args.workspaceEnv ?? {}),
     ...(args.projectId ? { BB_PROJECT_ID: args.projectId } : {}),
     ...(args.threadStoragePath
       ? { BB_THREAD_STORAGE: args.threadStoragePath }
@@ -61,7 +63,8 @@ export interface ResolvedThreadEnvironmentEntry {
           | "machine-git"
           | "machine-environment"
           | "project-environment"
-          | "thread-token";
+          | "thread-token"
+          | "workspace-environment";
       };
   value?: string;
   reason?: string;
@@ -75,6 +78,7 @@ export interface DroppedThreadEnvironmentContribution {
 interface ResolveThreadEnvironmentArgs extends ThreadShellEnvironmentArgs {
   baseShellEnv: AgentRuntimeShellEnvironment | undefined;
   contributedEnv: readonly AgentRuntimeContributedEnvEntry[];
+  workspaceEnv?: Readonly<Record<string, string>>;
 }
 
 export function resolveThreadEnvironment(args: ResolveThreadEnvironmentArgs): {
@@ -83,9 +87,13 @@ export function resolveThreadEnvironment(args: ResolveThreadEnvironmentArgs): {
   entries: ResolvedThreadEnvironmentEntry[];
 } {
   const envVars = buildThreadShellEnvironment(args);
+  const workspaceEnv = args.workspaceEnv ?? {};
   const droppedContributions: DroppedThreadEnvironmentContribution[] = [];
-  const entries: ResolvedThreadEnvironmentEntry[] = Object.keys(envVars).map(
-    (name) => ({ name, source: "shell" }),
+  const entries: ResolvedThreadEnvironmentEntry[] = Object.entries(envVars).map(
+    ([name, value]) =>
+      Object.hasOwn(workspaceEnv, name) && workspaceEnv[name] === value
+        ? { name, source: { core: "workspace-environment" } }
+        : { name, source: "shell" },
   );
   for (const contribution of args.contributedEnv) {
     const value = resolveContributedEnvValue(contribution, args.baseShellEnv);
