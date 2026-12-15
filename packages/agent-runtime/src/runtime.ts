@@ -1387,7 +1387,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     try {
       return await resolve({
         environment: args.environment,
-        env: { ...(options.env ?? process.env), ...(options.shellEnv ?? {}) },
+        env: { ...process.env, ...(options.env ?? {}), ...(options.shellEnv ?? {}) },
         path: options.workspacePath,
       });
     } catch (error) {
