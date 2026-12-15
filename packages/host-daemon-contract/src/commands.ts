@@ -224,6 +224,16 @@ export const hostDaemonMcpServerSchema = z
   .strict();
 export type HostDaemonMcpServer = z.infer<typeof hostDaemonMcpServerSchema>;
 
+export const hostDaemonWorkspaceEnvironmentSchema = z
+  .object({
+    mode: z.literal("direnv"),
+    allow: z.boolean(),
+  })
+  .strict();
+export type HostDaemonWorkspaceEnvironment = z.infer<
+  typeof hostDaemonWorkspaceEnvironmentSchema
+>;
+
 const hostDaemonThreadRuntimeContextSchema = z
   .object({
     workspaceContext: workspaceContextSchema,
@@ -238,6 +248,7 @@ const hostDaemonThreadRuntimeContextSchema = z
     mcpServers: z.array(hostDaemonMcpServerSchema),
     injectedSkillSources: z.array(hostDaemonInjectedSkillSourceSchema),
     instructionMode: instructionModeSchema,
+    workspaceEnvironment: hostDaemonWorkspaceEnvironmentSchema.optional(),
   })
   .strict();
 
@@ -709,6 +720,7 @@ const environmentHookRunCommandSchema = z
     path: z.string().min(1),
     kind: z.enum(["setup", "teardown"]),
     timeoutMs: z.number().int().positive().max(MAX_NODE_TIMER_DELAY_MS),
+    workspaceEnvironment: hostDaemonWorkspaceEnvironmentSchema.optional(),
   })
   .strict();
 

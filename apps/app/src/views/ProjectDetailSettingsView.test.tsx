@@ -88,6 +88,7 @@ function stubSidebarBootstrapFetch(
                 kind: "standard",
                 name: "bb",
                 gitRemoteUrl: "git@github.com:get-bb/bb.git",
+                workspaceEnvironment: "auto",
                 createdAt: NOW - 86_400_000,
                 updatedAt: NOW,
                 sources: sources.map((source, index) => ({
@@ -109,6 +110,7 @@ function stubSidebarBootstrapFetch(
               kind: "personal",
               name: "Personal",
               gitRemoteUrl: null,
+              workspaceEnvironment: "auto",
               createdAt: NOW,
               updatedAt: NOW,
               sources: [],

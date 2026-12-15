@@ -177,6 +177,7 @@ export interface RuntimeManagerOptions {
   providerMaintenanceIdleTimeoutMs?: number;
   shellEnv?: AgentRuntimeOptions["shellEnv"];
   localAccessToken?: AgentRuntimeOptions["localAccessToken"];
+  resolveWorkspaceEnvironment?: AgentRuntimeOptions["resolveWorkspaceEnvironment"];
   applyMachineEnvironment?: (
     shell: NonNullable<AgentRuntimeOptions["shellEnv"]>,
   ) => NonNullable<AgentRuntimeOptions["shellEnv"]>;
@@ -1323,6 +1324,12 @@ export class RuntimeManager {
       ...(args.skillConfig ? { skillRoots: args.skillConfig.skillRoots } : {}),
       ...(providerProcessEnv ? { env: providerProcessEnv } : {}),
       shellEnv,
+      ...(this.options.resolveWorkspaceEnvironment
+        ? {
+            resolveWorkspaceEnvironment:
+              this.options.resolveWorkspaceEnvironment,
+          }
+        : {}),
       threadStorageRootPath: this.options.threadStorageRootPath ?? undefined,
       bridgeBundleDir: this.options.bridgeBundleDir,
       onEvent: (event) => {

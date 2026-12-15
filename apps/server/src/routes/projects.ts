@@ -39,6 +39,7 @@ import {
   setProjectGitRemoteUrlIfMissing,
   type ReorderProjectResult,
   getEnvironment,
+  projects,
 } from "@bb/db";
 import {
   projectListIncludeOptionSchema,
@@ -130,14 +131,17 @@ import {
 
 type ProjectResponseProjectFields = Omit<ProjectResponse, "sources">;
 
+type ProjectResponseProjectRow = typeof projects.$inferSelect;
+
 function toProjectResponseProjectFields(
-  project: ProjectResponseProjectFields,
+  project: ProjectResponseProjectRow,
 ): ProjectResponseProjectFields {
   return {
     id: project.id,
     kind: project.kind,
     name: project.name,
     gitRemoteUrl: project.gitRemoteUrl,
+    workspaceEnvironment: project.workspaceEnvironment,
     createdAt: project.createdAt,
     updatedAt: project.updatedAt,
   };
@@ -145,7 +149,7 @@ function toProjectResponseProjectFields(
 
 function buildProjectResponsesFromRows(
   deps: AppDeps,
-  projects: ProjectResponseProjectFields[],
+  projects: ProjectResponseProjectRow[],
 ): ProjectResponse[] {
   if (projects.length === 0) {
     return [];
@@ -186,7 +190,7 @@ interface ProjectListOptions {
 function listDiscoverableProjects(
   deps: AppDeps,
   options: ProjectListOptions,
-): ProjectResponseProjectFields[] {
+): ProjectResponseProjectRow[] {
   const projects = listPublicProjects(deps.db);
   if (!options.includePersonal) {
     return projects;
@@ -244,7 +248,7 @@ function buildProjectsWithThreadsResponse(
 
 function buildProjectsWithThreadsResponseFromRows(
   deps: AppDeps,
-  projectRows: ProjectResponseProjectFields[],
+  projectRows: ProjectResponseProjectRow[],
   pageThreads?: ThreadWithPendingInteractionState[],
 ): ProjectWithThreadsResponse[] {
   const projects = buildProjectResponsesFromRows(deps, projectRows);
