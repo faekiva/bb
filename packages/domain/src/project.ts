@@ -6,11 +6,21 @@ const projectKindValues = ["standard", "personal"] as const;
 const projectKindSchema = z.enum(projectKindValues);
 export type ProjectKind = z.infer<typeof projectKindSchema>;
 
+const workspaceEnvironmentPolicyValues = ["auto", "off"] as const;
+export const workspaceEnvironmentPolicySchema = z.enum(
+  workspaceEnvironmentPolicyValues,
+);
+/** `auto` reads the workspace's `.envrc` into agent sessions and setup hooks. */
+export type WorkspaceEnvironmentPolicy = z.infer<
+  typeof workspaceEnvironmentPolicySchema
+>;
+
 export const projectSchema = z.object({
   id: z.string(),
   kind: projectKindSchema,
   name: z.string(),
   gitRemoteUrl: z.string().nullable(),
+  workspaceEnvironment: workspaceEnvironmentPolicySchema,
   createdAt: z.number(),
   updatedAt: z.number(),
 });

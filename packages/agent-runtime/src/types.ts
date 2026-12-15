@@ -77,6 +77,12 @@ export interface AgentRuntimeOptions {
 
   shellEnv?: AgentRuntimeShellEnvironment;
 
+  /**
+   * Resolves the environment a workspace's own shell setup adds, such as
+   * `direnv`. A launch that asked for no workspace environment never calls it.
+   */
+  resolveWorkspaceEnvironment?: AgentRuntimeWorkspaceEnvironmentResolver;
+
   localAccessToken?: () => string | null;
 
   threadStorageRootPath?: string;
@@ -137,6 +143,26 @@ export interface EnsureProviderArgs {
   providerId: string;
 }
 
+/**
+ * The workspace environment a launch asked for. The server decides it: `allow`
+ * is true only where bb owns the path and may approve a blocked `.envrc`.
+ */
+export interface AgentRuntimeWorkspaceEnvironment {
+  allow: boolean;
+  mode: "direnv";
+}
+
+export interface AgentRuntimeWorkspaceEnvironmentResult {
+  env: Record<string, string>;
+  warning: string | null;
+}
+
+export type AgentRuntimeWorkspaceEnvironmentResolver = (args: {
+  environment: AgentRuntimeWorkspaceEnvironment;
+  env: NodeJS.ProcessEnv;
+  path: string;
+}) => Promise<AgentRuntimeWorkspaceEnvironmentResult>;
+
 export interface StartThreadArgs {
   additionalDirectories: readonly string[];
   additionalWorkspaceWriteRoots: readonly string[];
@@ -154,6 +180,7 @@ export interface StartThreadArgs {
   dynamicTools?: DynamicTool[];
   mcpServers?: readonly AgentRuntimeMcpServer[];
   instructionMode?: InstructionMode;
+  workspaceEnvironment?: AgentRuntimeWorkspaceEnvironment;
   fork?: {
     sourceProviderThreadId: string;
     sourceProviderCheckpointId?: string;
@@ -182,6 +209,7 @@ interface PrepareThreadRewindArgs {
   dynamicTools?: DynamicTool[];
   mcpServers?: readonly AgentRuntimeMcpServer[];
   instructionMode?: InstructionMode;
+  workspaceEnvironment?: AgentRuntimeWorkspaceEnvironment;
 }
 
 interface PrepareThreadRewindResult {
@@ -209,6 +237,7 @@ export interface ResumeThreadArgs {
   dynamicTools?: DynamicTool[];
   mcpServers?: readonly AgentRuntimeMcpServer[];
   instructionMode?: InstructionMode;
+  workspaceEnvironment?: AgentRuntimeWorkspaceEnvironment;
 }
 
 export interface ResumeThreadResult {
@@ -224,6 +253,7 @@ export interface RunTurnArgs {
   options: AgentRuntimeExecutionOptions;
   contributedEnv?: readonly AgentRuntimeContributedEnvEntry[];
   instructions?: string;
+  workspaceEnvironment?: AgentRuntimeWorkspaceEnvironment;
 }
 
 export type RunTurnResult = { status: "started" } | { status: "unconfirmed" };
@@ -239,6 +269,7 @@ export interface SteerTurnArgs {
   interrupt: boolean;
   contributedEnv?: readonly AgentRuntimeContributedEnvEntry[];
   instructions?: string;
+  workspaceEnvironment?: AgentRuntimeWorkspaceEnvironment;
 }
 
 interface SteerTurnAppliedResult {

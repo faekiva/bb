@@ -13,11 +13,13 @@ import type {
   Thread,
   ThreadTurnInitiator,
   EnvironmentStatus,
+  WorkspaceEnvironmentPolicy,
 } from "@bb/domain";
 import type {
   HostDaemonContributedEnvEntry,
   HostDaemonInjectedSkillSource,
   HostDaemonMcpServer,
+  HostDaemonWorkspaceEnvironment,
 } from "@bb/host-daemon-contract";
 import { ApiError } from "../../errors.js";
 import type { LoggedWorkSessionDeps } from "../../types.js";
@@ -82,7 +84,20 @@ export interface ResolvedThreadRuntimeCommandConfig {
   projectId: string;
   providerId: string;
   threadStoragePath: string;
+  workspaceEnvironment?: HostDaemonWorkspaceEnvironment;
   workspacePath: string;
+}
+
+/**
+ * The workspace environment a project asks for: bb reads the project's `.envrc`
+ * into agent sessions and setup hooks, approving it only where bb owns the path.
+ */
+export function resolveWorkspaceEnvironmentPolicy(args: {
+  ownsPath: boolean;
+  workspaceEnvironment: WorkspaceEnvironmentPolicy;
+}): HostDaemonWorkspaceEnvironment | undefined {
+  if (args.workspaceEnvironment === "off") return undefined;
+  return { mode: "direnv", allow: args.ownsPath };
 }
 
 function requireWorkspacePath(
@@ -312,6 +327,7 @@ export async function resolveThreadRuntimeCommandConfig(
       kind: project.kind,
       name: project.name,
       gitRemoteUrl: project.gitRemoteUrl,
+      workspaceEnvironment: project.workspaceEnvironment,
     },
     environment: {
       id: environment.id,
@@ -453,6 +469,10 @@ export async function resolveThreadRuntimeCommandConfig(
     threadId: args.thread.id,
   });
   markTurnTraceSpan("runtimeConfig.built");
+  const workspaceEnvironment = resolveWorkspaceEnvironmentPolicy({
+    ownsPath: environment.providerOwnsPath,
+    workspaceEnvironment: project.workspaceEnvironment,
+  });
   return {
     additionalWorkspaceFolders,
     contributedEnv,
@@ -464,6 +484,7 @@ export async function resolveThreadRuntimeCommandConfig(
     projectId: args.thread.projectId,
     providerId: args.thread.providerId,
     threadStoragePath,
+    ...(workspaceEnvironment === undefined ? {} : { workspaceEnvironment }),
     workspacePath,
   };
 }

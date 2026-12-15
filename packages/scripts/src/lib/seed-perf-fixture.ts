@@ -809,6 +809,7 @@ export function seedPerfFixture(
       kind: "standard",
       name,
       gitRemoteUrl: `https://github.com/seed-fixture/${name}.git`,
+      workspaceEnvironment: "auto",
       sortKey: "V",
       createdAt,
       updatedAt: now - rng.int(0, 30) * DAY_MS,
