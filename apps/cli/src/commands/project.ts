@@ -6,7 +6,10 @@ import {
 import { readFile, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { Command } from "commander";
-import type { ProjectSourceFolder } from "@bb/domain";
+import type {
+  ProjectSourceFolder,
+  WorkspaceEnvironmentPolicy,
+} from "@bb/domain";
 import type {
   CreateProjectSourceRequest,
   HostDiscoveredRepo,
@@ -80,6 +83,7 @@ function addProjectWorkspaceRoutingOptions(command: Command): Command {
 
 interface ProjectUpdateCommandOptions {
   name?: string;
+  workspaceEnv?: string;
   json?: boolean;
 }
 
@@ -609,16 +613,29 @@ export function registerProjectCommands(
     .command("update <id>")
     .description("Update a project")
     .option("--name <name>", "Set the project name")
+    .option(
+      "--workspace-env <mode>",
+      "Read the workspace's .envrc into agents and setup scripts: auto or off",
+    )
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (id: string, opts: ProjectUpdateCommandOptions) => {
-        if (!opts.name) {
-          throw new Error("No changes requested. Provide --name.");
+        const workspaceEnvironment =
+          opts.workspaceEnv === undefined
+            ? undefined
+            : parseWorkspaceEnvironment(opts.workspaceEnv);
+        if (opts.name === undefined && workspaceEnvironment === undefined) {
+          throw new Error(
+            "No changes requested. Provide --name or --workspace-env.",
+          );
         }
         const sdk = createCliBbSdk(getUrl());
         const updated = await sdk.projects.update({
           projectId: id,
-          name: opts.name,
+          ...(opts.name === undefined ? {} : { name: opts.name }),
+          ...(workspaceEnvironment === undefined
+            ? {}
+            : { workspaceEnvironment }),
         });
         if (outputJson(opts, updated)) return;
         console.log(`Project ${updated.id} updated`);
@@ -927,10 +944,17 @@ export function registerProjectCommands(
     );
 }
 
+function parseWorkspaceEnvironment(value: string): WorkspaceEnvironmentPolicy {
+  const normalized = value.trim();
+  if (normalized === "auto" || normalized === "off") return normalized;
+  throw new Error("--workspace-env must be auto or off.");
+}
+
 function printProject(project: ProjectResponse): void {
   console.log("");
   console.log(`  ID:       ${project.id}`);
   console.log(`  Name:     ${project.name}`);
+  console.log(`  Workspace environment: ${project.workspaceEnvironment}`);
   console.log(`  Created:  ${new Date(project.createdAt).toLocaleString()}`);
   console.log(`  Updated:  ${new Date(project.updatedAt).toLocaleString()}`);
   if (project.sources.length > 0) {

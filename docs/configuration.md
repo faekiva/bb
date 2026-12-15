@@ -1040,6 +1040,25 @@ APIs never return values. CLI: `bb machine env list|set|unset [--project <id>]`
 (set reads the value from stdin); SDK: `sdk.system.machineEnvironment` and the
 matching `sdk.projects` methods. See `bb guide machines`.
 
+### Workspace environment
+
+A project can contribute the environment its own shell setup defines, so agent
+turns and repository scripts see the same tools your terminal does. With the
+setting at its default `auto`, a host daemon that has `direnv` on its login-shell
+`PATH` runs `direnv export json` in the workspace and passes the exported
+variables to every agent turn and to `.bb-env-setup.sh` and
+`.bb-env-teardown.sh`. Workspaces bb created itself (worktrees, clones) also get
+`direnv allow` when the `.envrc` is not approved yet, because bb already runs
+that repository's scripts there. A checkout you attached keeps direnv's own
+approval: a blocked `.envrc` is reported as a thread warning and the turn runs
+without it. Terminals need no help, since their login shell already loads
+direnv. Set it with `bb project update <id> --workspace-env auto|off`
+(`off` ignores `.envrc` for that project), `sdk.projects.update`, or Project
+settings. The exported values sit below machine and project environment
+variables and plugin contributions, so an explicit value always wins. A
+`use flake` shell resolves its own cache once per workspace; a cold flake can
+delay the first turn. `.direnv` never appears in the Changes view.
+
 **GitHub credential forwarding.** `machineGitCredentialsEnabled` (default
 `true`; the automatic GH_TOKEN switch in Settings → Environment variables)
 forwards the server's `gh` login to non-primary hosts as `GH_TOKEN`, a Git

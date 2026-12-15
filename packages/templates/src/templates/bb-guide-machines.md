@@ -581,6 +581,16 @@ values. Empty strings override; unset restores inheritance. User variables
 override built-in values on every connected host; agent-provider variables win
 over them for agent turns. All values are encrypted at rest.
 
+A project can also read the environment its own shell setup defines. Project
+settings → Workspace environment (default `auto`) runs `direnv export json` in
+the workspace on a host that has `direnv` and hands the exported variables to
+agent turns and to `.bb-env-setup.sh` and `.bb-env-teardown.sh`; workspaces bb
+created itself also get `direnv allow`, while an attached checkout keeps
+direnv's own approval and reports a blocked `.envrc` as a thread warning. Turn
+it off per project with `bb project update <id> --workspace-env off` or
+`sdk.projects.update({ projectId, workspaceEnvironment: "off" })`. Terminals
+already load direnv from your login shell.
+
 Changes apply to the next agent turn, new terminals and commands (including git
 and gh operations), and repository setup, which receives freshly resolved values
 on each run. Existing processes, terminals, and cached provider runtimes keep

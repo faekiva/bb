@@ -55,6 +55,7 @@ import type {
   ThreadEventScopeKind,
   ThreadEventType,
   ProjectKind,
+  WorkspaceEnvironmentPolicy,
 } from "@bb/domain";
 import type { RetainedEventOutputPath } from "./retained-event-output.js";
 
@@ -234,6 +235,10 @@ export const projects = sqliteTable(
     kind: text("kind").$type<ProjectKind>().notNull().default("standard"),
     name: text("name").notNull(),
     gitRemoteUrl: text("git_remote_url"),
+    workspaceEnvironment: text("workspace_env")
+      .$type<WorkspaceEnvironmentPolicy>()
+      .notNull()
+      .default("auto"),
     sortKey: text("sort_key").notNull().default("V"),
     deletedAt: integer("deleted_at"),
     createdAt: integer("created_at").notNull(),
