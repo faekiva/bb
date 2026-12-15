@@ -42,6 +42,7 @@ import {
 import { PageShell } from "@/components/ui/page-shell.js";
 import { PageHeaderActions } from "@/components/layout/page-header-actions";
 import {
+  SETTINGS_INLINE_SELECT_CLASS,
   SettingsBadge,
   SettingsDetailRow,
   SettingsRow,
@@ -51,7 +52,15 @@ import {
   SettingsListRows,
   SettingsRowList,
   SettingsSection,
+  SettingsWithControl,
 } from "@bb/shared-ui/settings-section";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@bb/shared-ui/select";
 import {
   useAddLocalProjectSource,
   useDeleteProject,
@@ -86,6 +95,9 @@ const FOLDERS_DESCRIPTION =
 
 const DEFAULTS_DESCRIPTION =
   "What new threads in this project start with. bb remembers the last options you used here.";
+
+const WORKSPACE_ENVIRONMENT_DESCRIPTION =
+  "What a workspace's own shell setup adds to bb's environment. Changes apply from each thread's next turn and the next setup or teardown script.";
 
 interface FolderItemProps {
   path: string;
@@ -665,6 +677,43 @@ export function ProjectDetailSettingsView() {
               </SettingsDetailRow>
             </SettingsRowList>
           )}
+        </SettingsSection>
+
+        <SettingsSection
+          title="Workspace environment"
+          description={WORKSPACE_ENVIRONMENT_DESCRIPTION}
+        >
+          <SettingsRowList>
+            <SettingsRow>
+              <SettingsWithControl
+                label="Source"
+                description="direnv reads the workspace's .envrc into every agent turn and into the setup and teardown scripts."
+              >
+                <Select
+                  value={project.workspaceEnvironment}
+                  disabled={updateProject.isPending}
+                  onValueChange={(value) => {
+                    if (value !== "auto" && value !== "off") return;
+                    updateProject.mutate({
+                      id: project.id,
+                      workspaceEnvironment: value,
+                    });
+                  }}
+                >
+                  <SelectTrigger
+                    className={SETTINGS_INLINE_SELECT_CLASS}
+                    aria-label="Workspace environment"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end">
+                    <SelectItem value="auto">direnv (.envrc)</SelectItem>
+                    <SelectItem value="off">Off</SelectItem>
+                  </SelectContent>
+                </Select>
+              </SettingsWithControl>
+            </SettingsRow>
+          </SettingsRowList>
         </SettingsSection>
 
         <SettingsSection title="Project information">
