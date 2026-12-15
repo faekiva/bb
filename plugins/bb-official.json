@@ -240,5 +240,9 @@
   "thread-inbox": {
     "category": "thread-management",
     "screenshots": []
+  },
+  "neuralwatt-ai": {
+    "category": "agents-and-providers",
+    "screenshots": []
   }
 }
