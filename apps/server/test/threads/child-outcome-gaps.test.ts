@@ -4,6 +4,7 @@ import {
   turnScope,
   turnRequestEventDataSchema,
   type ClientTurnRequestId,
+  type TurnRequestTarget,
 } from "@bb/domain";
 import { groupHostDaemonEvents } from "@bb/host-daemon-contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -89,6 +90,44 @@ function seedAcceptedTurnInput(
     data: {
       providerThreadId: "provider-child-turn",
       clientRequestId: args.clientRequestId,
+    },
+  });
+}
+
+function seedClientTurnRequest(
+  harness: TestAppHarness,
+  args: {
+    childId: string;
+    environmentId: string;
+    requestId: ClientTurnRequestId;
+    senderThreadId: string;
+    sequence: number;
+    target: TurnRequestTarget;
+  },
+): void {
+  seedEvent(harness.deps, {
+    threadId: args.childId,
+    environmentId: args.environmentId,
+    providerThreadId: "provider-child-turn",
+    sequence: args.sequence,
+    type: "client/turn/requested",
+    scope: threadScope(),
+    data: {
+      direction: "outbound",
+      requestId: args.requestId,
+      source: "tell",
+      initiator: "agent",
+      senderThreadId: args.senderThreadId,
+      input: textInput("Steer the child"),
+      target: args.target,
+      request: { method: "turn/start", params: {} },
+      execution: {
+        model: "gpt-5",
+        serviceTier: "default",
+        reasoningLevel: "medium",
+        permissionMode: "full",
+        source: "client/turn/requested",
+      },
     },
   });
 }
@@ -275,6 +314,74 @@ describe("child outcomes without provider completion", () => {
           turnId: "child-turn",
         }).parentNotifications,
       ).toHaveLength(0);
+    });
+  });
+
+  it("keeps a provider-started turn silent when it took a steer in", async () => {
+    await withTestHarness(async (harness) => {
+      const { parent, child, environment, session } = seedParentAndChild(
+        harness,
+        "active",
+      );
+      seedTurnStarted(harness.deps, {
+        environmentId: environment.id,
+        sequence: 1,
+        threadId: child.id,
+        turnId: "child-turn",
+      });
+      seedClientTurnRequest(harness, {
+        childId: child.id,
+        environmentId: environment.id,
+        requestId: "creq_abcdefghij",
+        senderThreadId: parent.id,
+        sequence: 2,
+        target: { kind: "new-turn" },
+      });
+      seedClientTurnRequest(harness, {
+        childId: child.id,
+        environmentId: environment.id,
+        requestId: "creq_kmnpqrstuv",
+        senderThreadId: parent.id,
+        sequence: 3,
+        target: { kind: "auto", expectedTurnId: "child-turn" },
+      });
+      seedAcceptedTurnInput(harness, {
+        childId: child.id,
+        environmentId: environment.id,
+        clientRequestId: "creq_kmnpqrstuv",
+        sequence: 4,
+        turnId: "child-turn",
+      });
+
+      vi.useFakeTimers();
+      await postChildTurnEvent(harness, {
+        sessionId: session.id,
+        threadId: child.id,
+        turnId: "child-turn",
+        status: "interrupted",
+      });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(listQueuedThreadMessages(harness.db, parent.id)).toHaveLength(0);
+      expect(parentSystemRequests(harness, parent.id)).toHaveLength(0);
+
+      for (const status of [null, "completed"] as const) {
+        await postChildTurnEvent(harness, {
+          sessionId: session.id,
+          threadId: child.id,
+          turnId: "child-turn-2",
+          status,
+        });
+      }
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      await vi.waitFor(() =>
+        expect(parentSystemRequests(harness, parent.id)).toHaveLength(1),
+      );
+      expect(
+        parentSystemRequests(harness, parent.id)[0]?.systemMessageSubject,
+      ).toMatchObject({
+        outcomes: [{ threadId: child.id, status: "completed" }],
+      });
     });
   });
 
