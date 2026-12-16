@@ -1,5 +1,5 @@
 {
-  "protocolBumps": 1,
+  "protocolBumps": 2,
   "wireSurfaceExports": ["hostDaemonWorkspaceEnvironmentSchema"],
   "wireSurfaceProperties": ["workspaceEnvironment"],
   "optionalFieldEntries": {
