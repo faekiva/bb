@@ -167,7 +167,7 @@ it("shares a renamed layout across mounts, follows CLI and V1 changes, then rele
     const first = mount();
     const second = mount();
     await waitFor(() =>
-      expect(screen.getAllByTitle("Threads")).toHaveLength(2),
+      expect(screen.getAllByTitle("Older")).toHaveLength(2),
     );
     expect(calls).toEqual([`${WIRE}.current`]);
     expect(leases).toBe(1);
@@ -200,7 +200,7 @@ it("shares a renamed layout across mounts, follows CLI and V1 changes, then rele
       value: "chronological",
       origin: "another-window",
     });
-    await screen.findByTitle("Threads");
+    await screen.findByTitle("Older");
     expect(sectionHeaders()).toContain("Later");
     fireEvent.click(
       screen.getByRole("button", { name: "Collapse Parent thread threads" }),
