@@ -9,6 +9,7 @@ export interface GraphThread {
   status: string;
   createdAt: number;
   archived: boolean;
+  archivedWith: string[];
 }
 
 export interface GraphLink {
@@ -132,6 +133,16 @@ export function buildBranches(
       };
     })
     .sort((left, right) => newestFirst(left.threads[0]!, right.threads[0]!));
+}
+
+export function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+const RUNNING_STATUSES = new Set(["starting", "active", "stopping"]);
+
+export function isRunning(thread: GraphThread): boolean {
+  return RUNNING_STATUSES.has(thread.status);
 }
 
 export function openCount(branch: GraphBranch): number {

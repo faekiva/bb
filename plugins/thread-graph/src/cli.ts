@@ -4,6 +4,7 @@ import {
   filterBranches,
   findBranch,
   openCount,
+  plural,
   RELATION,
   type GraphLink,
   type GraphThread,
@@ -14,10 +15,6 @@ const JSON_OPTION = {
   type: "boolean",
   description: "Emit machine-readable JSON",
 } as const;
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
 
 function more(total: number, shown: number): string[] {
   return total > shown ? [`... ${total - shown} more`] : [];

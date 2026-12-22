@@ -28,8 +28,10 @@ import {
   threadGraphRpcContract,
   type GraphSnapshot,
 } from "../rpc.js";
+import { ArchiveConfirmProvider } from "./archive-confirm.js";
 import { BranchSection, QUIET_BUTTON } from "./branch-section.js";
 import { LinkLegend } from "./lanes.js";
+import { LoadError } from "./load-error.js";
 import { focusedThreadId, PANEL_PATH } from "./route.js";
 import { useBranchFilter } from "./use-branch-filter.js";
 import { useMinute } from "./use-minute.js";
@@ -75,28 +77,24 @@ export function GraphPanel({ subPath }: PluginNavPanelProps) {
 
   const threadId = focusedThreadId(subPath);
   const notice = query.error ? <LoadError error={query.error} /> : null;
-  return threadId === null ? (
-    <AllBranches
-      branches={branches}
-      projects={snapshot.projects}
-      projectNames={projectNames}
-      notice={notice}
-    />
-  ) : (
-    <OneBranch
-      threadId={threadId}
-      branches={branches}
-      projectNames={projectNames}
-      notice={notice}
-    />
-  );
-}
-
-function LoadError({ error }: { error: Error }) {
   return (
-    <p role="alert" className="text-xs text-destructive">
-      The thread graph could not be loaded: {error.message}
-    </p>
+    <ArchiveConfirmProvider>
+      {threadId === null ? (
+        <AllBranches
+          branches={branches}
+          projects={snapshot.projects}
+          projectNames={projectNames}
+          notice={notice}
+        />
+      ) : (
+        <OneBranch
+          threadId={threadId}
+          branches={branches}
+          projectNames={projectNames}
+          notice={notice}
+        />
+      )}
+    </ArchiveConfirmProvider>
   );
 }
 
