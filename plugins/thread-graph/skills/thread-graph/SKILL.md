@@ -23,8 +23,16 @@ Both accept `--json`. A branch's id is the id of its oldest thread. In the JSON,
 a link goes `from` the earlier context `to` the thread that uses it, and `kind`
 is `handoff`, `child`, `fork` or `mention`.
 
-In the app, open **Thread graph** in the sidebar, or choose **Show in graph** in
-a thread's menu.
+In the app, open **Thread graph** in the sidebar, choose **Show in graph** in a
+thread's menu, or open the **Graph** tab in a thread's side panel.
+
+## Acting on a branch
+
+The graph's right-click menus have CLI equivalents. Take thread ids and their
+archived state from `bb thread-graph show <thread-id> --json`, then use
+`bb thread archive`, `bb thread unarchive` and
+`bb thread restore-environment`. One archive can archive related threads too;
+`bb thread archive --json` lists all of them in `archivedThreadIds`.
 
 ## Behavior
 
