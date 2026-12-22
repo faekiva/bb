@@ -159,6 +159,29 @@ describe("graph rpc", () => {
     ]);
   });
 
+  it("answers one thread's branch, with the threads that would archive it", async () => {
+    const { behavior } = setup(FAMILY, []);
+
+    const branch = graphSnapshotSchema.parse(
+      await behavior.callRpc("branch", { threadId: "thr_b" }),
+    );
+    const unknown = graphSnapshotSchema.parse(
+      await behavior.callRpc("branch", { threadId: "thr_gone" }),
+    );
+
+    expect(branch.threads.map(({ id }) => id)).toEqual([
+      "thr_d",
+      "thr_c",
+      "thr_b",
+      "thr_a",
+    ]);
+    expect(branch.links).toHaveLength(3);
+    expect(
+      branch.threads.find(({ id }) => id === "thr_b")?.archivedWith,
+    ).toEqual(["thr_a"]);
+    expect(unknown.threads).toEqual([]);
+  });
+
   it("reads a handoff from a renamed thread's prompt and ignores unknown threads", async () => {
     const { load } = setup(FAMILY, [
       prompt("p1", "thr_f", "Continue from @thread:thr_e", [mention("thr_e")]),
