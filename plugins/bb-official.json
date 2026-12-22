@@ -276,5 +276,9 @@
   "neuralwatt-ai": {
     "category": "agents-and-providers",
     "screenshots": []
+  },
+  "thread-graph": {
+    "category": "thread-content",
+    "screenshots": []
   }
 }
