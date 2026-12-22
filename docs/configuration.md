@@ -1563,6 +1563,16 @@ command, so agents can say what a command does instead of echoing it
 no-op for the shell and stays out of the displayed command. Claude Code's
 equivalent is `commandDescriptionsEnabled` above.
 
+### Thread Graph
+
+The builtin Thread Graph plugin adds a **Thread graph** sidebar panel that draws
+threads as a git-style graph. Child threads, handoffs, forks and `@` thread
+mentions join threads into branches. It has no settings; the panel's filters
+last until the window reloads. **Show in graph** in the thread menu opens one
+thread's branch. `bb thread-graph list` (`--text`, `--project`, `--open`,
+`--limit`, `--json`) and `bb thread-graph show <thread-id>` (`--limit`,
+`--json`) print the same branches. See the `thread-graph` skill.
+
 ### Push notifications
 
 The builtin Push notifications plugin's `mobileEnabled`, `webEnabled`, and
