@@ -13,6 +13,7 @@ export const graphSnapshotSchema = z.object({
       status: z.string(),
       createdAt: z.number(),
       archived: z.boolean(),
+      archivedWith: z.array(z.string()),
     }),
   ),
   links: z.array(
@@ -29,4 +30,8 @@ export type GraphSnapshot = z.infer<typeof graphSnapshotSchema>;
 
 export const threadGraphRpcContract = defineRpcContract({
   graph: { input: z.object({}).strict(), output: graphSnapshotSchema },
+  branch: {
+    input: z.object({ threadId: z.string() }).strict(),
+    output: graphSnapshotSchema,
+  },
 });
