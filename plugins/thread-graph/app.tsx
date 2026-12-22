@@ -1,6 +1,8 @@
 import { definePluginApp, useBbNavigate } from "@get-bb/plugin-sdk/app";
 import { useCallback } from "react";
+import { GRAPH_TAB, useFollowGraph } from "./src/ui/follow-graph.js";
 import { GraphPanel } from "./src/ui/graph-panel.js";
+import { GraphTab } from "./src/ui/graph-tab.js";
 import { PANEL_PATH, threadSubPath } from "./src/ui/route.js";
 
 function useShowInGraph(): (threadId: string) => void {
@@ -19,6 +21,14 @@ export default definePluginApp((app) => {
     icon: "GitBranch",
     path: PANEL_PATH,
     component: GraphPanel,
+  });
+
+  app.slots.experimental_tab({
+    ...GRAPH_TAB,
+    title: "Graph",
+    icon: "GitBranch",
+    component: GraphTab,
+    useVisible: useFollowGraph,
   });
 
   app.slots.experimental_threadAction<(threadId: string) => void>({
