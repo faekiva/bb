@@ -1,6 +1,11 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { createThreadGraphCli } from "./src/cli.js";
-import { dedupeLinks, type GraphThread } from "./src/graph.js";
+import {
+  buildBranches,
+  dedupeLinks,
+  findBranch,
+  type GraphThread,
+} from "./src/graph.js";
 import {
   createPromptLinks,
   linksFromThread,
@@ -24,6 +29,7 @@ const THREAD_EVENTS = [
   "thread.archived",
   "thread.unarchived",
   "thread.deleted",
+  "experimental_thread.parentChanged",
 ] as const;
 
 function graphThread(thread: ThreadEntry): GraphThread {
@@ -35,6 +41,21 @@ function graphThread(thread: ThreadEntry): GraphThread {
     status: thread.status,
     createdAt: thread.createdAt,
     archived: thread.archivedAt !== null,
+    archivedWith: [
+      ...new Set([thread.parentThreadId, thread.lifecycleOwnerThreadId]),
+    ].filter((id) => id !== null),
+  };
+}
+
+function onlyBranch(snapshot: GraphSnapshot, threadId: string): GraphSnapshot {
+  const branch = findBranch(
+    buildBranches(snapshot.threads, snapshot.links),
+    threadId,
+  );
+  return {
+    threads: branch?.threads ?? [],
+    links: branch?.links ?? [],
+    projects: snapshot.projects,
   };
 }
 
@@ -86,7 +107,10 @@ export default function threadGraphPlugin(bb: BbPluginApi): void {
     });
   }
 
-  bb.rpc.register(threadGraphRpcContract, { graph: () => graph.load() });
+  bb.rpc.register(threadGraphRpcContract, {
+    graph: () => graph.load(),
+    branch: async ({ threadId }) => onlyBranch(await graph.load(), threadId),
+  });
   bb.cli.register(createThreadGraphCli(() => graph.load()));
 
   bb.onDispose(async () => {
