@@ -75,6 +75,7 @@
     "bb-plugin-bb--dots": "workspace:*",
     "bb-plugin-bb--grok-bot": "workspace:*",
     "bb-plugin-bb--agent-chat": "workspace:*",
-    "bb-plugin-bb--neuralwatt-ai": "workspace:*"
+    "bb-plugin-bb--neuralwatt-ai": "workspace:*",
+    "bb-plugin-bb--thread-graph": "workspace:*"
   }
 }
