@@ -302,6 +302,11 @@ export const BUILTIN_PLUGINS = [
     pluginId: "bb--neuralwatt-ai",
     defaultEnabled: true,
   },
+  {
+    name: "thread-graph",
+    pluginId: "bb--thread-graph",
+    defaultEnabled: true,
+  },
 ].map((plugin): BundledPluginDefinition => ({
   ...plugin,
   autoInstall: true,
