@@ -12,6 +12,7 @@ export function thread(
     status: "idle",
     createdAt,
     archived: false,
+    archivedWith: [],
     ...overrides,
   };
 }
