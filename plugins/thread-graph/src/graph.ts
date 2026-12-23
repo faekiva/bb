@@ -8,6 +8,7 @@ export interface GraphThread {
   title: string;
   status: string;
   createdAt: number;
+  lastActiveAt: number;
   archived: boolean;
   archivedWith: string[];
 }
@@ -21,6 +22,7 @@ export interface GraphLink {
 export interface GraphBranch {
   id: string;
   title: string;
+  freshest: GraphThread;
   threads: GraphThread[];
   links: GraphLink[];
 }
@@ -82,6 +84,20 @@ export function newestFirst(left: GraphThread, right: GraphThread): number {
   return right.createdAt - left.createdAt || right.id.localeCompare(left.id);
 }
 
+const RUNNING_STATUSES = new Set(["starting", "active", "stopping"]);
+
+export function isRunning(thread: GraphThread): boolean {
+  return RUNNING_STATUSES.has(thread.status);
+}
+
+export function freshestFirst(left: GraphThread, right: GraphThread): number {
+  return (
+    Number(isRunning(right)) - Number(isRunning(left)) ||
+    right.lastActiveAt - left.lastActiveAt ||
+    newestFirst(left, right)
+  );
+}
+
 function groupBy<T>(
   items: readonly T[],
   keyOf: (item: T) => string,
@@ -128,21 +144,18 @@ export function buildBranches(
       return {
         id: oldest.id,
         title: oldest.title,
+        freshest: sorted.reduce((best, thread) =>
+          freshestFirst(thread, best) < 0 ? thread : best,
+        ),
         threads: sorted,
         links: linkGroups.get(id) ?? [],
       };
     })
-    .sort((left, right) => newestFirst(left.threads[0]!, right.threads[0]!));
+    .sort((left, right) => freshestFirst(left.freshest, right.freshest));
 }
 
 export function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
-
-const RUNNING_STATUSES = new Set(["starting", "active", "stopping"]);
-
-export function isRunning(thread: GraphThread): boolean {
-  return RUNNING_STATUSES.has(thread.status);
 }
 
 export function openCount(branch: GraphBranch): number {

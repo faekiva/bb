@@ -2,8 +2,9 @@ See your conversations the way a git client shows commits: every thread is a nod
 
 ## What you get
 
-- **Thread graph** in the sidebar lists your branches, the one with the newest thread first, with a line for every link between threads.
+- **Thread graph** in the sidebar lists your branches, the most recently active first, with a line for every link between threads.
 - Four kinds of link join threads: handoffs, child threads, forks, and `@` mentions of one thread in another. Each has its own line style, shown in the legend.
+- Each thread shows when it was **created** and when it was last **active**. The most recently active thread in a branch is in bold, so you can tell a reused root thread from one you handed off and left.
 - Filter by title, project, or branches that still have open threads. **Unlinked threads** adds the threads that have no links.
 - **Show in graph** in a thread's menu opens the branch that thread belongs to.
 - The **Graph** tab in a thread's side panel shows the current thread's branch beside the conversation.
@@ -14,6 +15,10 @@ See your conversations the way a git client shows commits: every thread is a nod
 ## How it works
 
 The plugin reads your thread list for parents, forks and handoffs, and your prompt history for mentions. Threads joined by any chain of links form one branch. When two threads are linked in more than one way, the graph draws one line, preferring handoff, then child, fork, and mention. The graph refreshes when threads are created, change state, are archived, or are deleted. Threads change only when you pick an action from a menu.
+
+## How times work
+
+Threads stay in the order they were created, so lines always run down to older threads. **Active** is when a thread last started or finished work, or "now" while it is running. Reading, renaming or archiving a thread does not change it. On a phone only **Active** is shown.
 
 ## Limits
 
