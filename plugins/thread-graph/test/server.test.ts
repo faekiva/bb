@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import plugin from "../server.js";
 import { GRAPH_CHANNEL, graphSnapshotSchema } from "../src/rpc.js";
 
-type Thread = ReturnType<typeof makeThreadResponse>;
+type Thread = ReturnType<typeof makeThreadResponse> & {
+  statusChangedAt: number;
+};
 
 interface ListArgs {
   limit?: number | string;
@@ -63,13 +65,17 @@ function threadAt(
   createdAt: number,
   overrides: Partial<Thread> = {},
 ): Thread {
-  return makeThreadResponse({
-    id,
-    projectId: "proj_a",
-    title: `Title ${id}`,
-    createdAt,
-    ...overrides,
-  });
+  const { statusChangedAt = createdAt, ...thread } = overrides;
+  return {
+    ...makeThreadResponse({
+      id,
+      projectId: "proj_a",
+      title: `Title ${id}`,
+      createdAt,
+      ...thread,
+    }),
+    statusChangedAt,
+  };
 }
 
 const hosts: { dispose(): Promise<void> }[] = [];
@@ -306,7 +312,9 @@ describe("bb thread-graph", () => {
     const json = await behavior.runCli(["list", "--json"]);
 
     expect(text.exitCode).toBe(0);
-    expect(text.stdout).toContain("thr_f  2 threads, 2 open  Title thr_f");
+    expect(text.stdout).toContain(
+      "thr_f  2 threads, 2 open  last active 1970-01-01T00:00Z  Title thr_f",
+    );
     expect(text.stdout).toContain("... 1 more");
     expect(JSON.parse(json.stdout)).toMatchObject({
       total: 2,
@@ -315,6 +323,34 @@ describe("bb thread-graph", () => {
         { id: "thr_a", threadCount: 4, openCount: 3 },
       ],
     });
+  });
+
+  it("puts a reused root's branch first and prints when each thread was last active", async () => {
+    const reusedAt = Date.UTC(2026, 0, 2, 3, 4);
+    const { behavior } = setup([
+      threadAt("thr_a", 1, { statusChangedAt: reusedAt, updatedAt: 1 }),
+      threadAt("thr_b", 2, { parentThreadId: "thr_a", updatedAt: 9e12 }),
+      threadAt("thr_c", 3),
+      threadAt("thr_d", 4, { parentThreadId: "thr_c", updatedAt: 9e12 }),
+      threadAt("thr_e", 5, { parentThreadId: "thr_d", status: "active" }),
+    ]);
+
+    const list = JSON.parse((await behavior.runCli(["list", "--json"])).stdout);
+    const reused = await behavior.runCli(["show", "thr_a"]);
+    const running = await behavior.runCli(["show", "thr_e"]);
+
+    expect(list.branches).toMatchObject([
+      { id: "thr_c", freshestThread: { id: "thr_e" } },
+      {
+        id: "thr_a",
+        newestThread: { id: "thr_b" },
+        freshestThread: { id: "thr_a", lastActiveAt: reusedAt },
+      },
+    ]);
+    expect(reused.stdout).toContain(
+      "thr_a  created 1970-01-01T00:00Z  last active 2026-01-02T03:04Z",
+    );
+    expect(running.stdout).toContain("last active now  active  Title thr_e");
   });
 
   it("filters by text and project name", async () => {
