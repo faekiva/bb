@@ -12,6 +12,7 @@ export const graphSnapshotSchema = z.object({
       title: z.string(),
       status: z.string(),
       createdAt: z.number(),
+      lastActiveAt: z.number(),
       archived: z.boolean(),
       archivedWith: z.array(z.string()),
     }),

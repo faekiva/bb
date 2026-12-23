@@ -11,6 +11,7 @@ export function thread(
     title: `Title ${id}`,
     status: "idle",
     createdAt,
+    lastActiveAt: createdAt,
     archived: false,
     archivedWith: [],
     ...overrides,
