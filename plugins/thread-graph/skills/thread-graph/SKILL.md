@@ -11,17 +11,23 @@ in one mentions the other, directly or through other threads.
 
 ## Commands
 
-- `bb thread-graph list` prints branches, the one with the newest thread first:
-  id, thread count, open count and title. Narrow it with `--text <title>`,
+- `bb thread-graph list` prints branches, the most recently active first:
+  id, thread count, open count, last activity and title. Narrow it with `--text <title>`,
   `--project <id-or-name>` and `--open` (only branches with a thread that is not
   archived). `--limit` defaults to 20.
 - `bb thread-graph show <thread-id>` prints the branch that contains a thread,
-  newest thread first, with each thread's state and what it continues, is a
+  newest thread first, with each thread's creation time, last activity, state and what it continues, is a
   child of, is a fork of, or mentions. `--limit` defaults to 50.
 
 Both accept `--json`. A branch's id is the id of its oldest thread. In the JSON,
 a link goes `from` the earlier context `to` the thread that uses it, and `kind`
 is `handoff`, `child`, `fork` or `mention`.
+
+`lastActiveAt` is when a thread last started or finished work; reading, renaming
+or archiving it does not count. A running thread prints `last active now`, and
+its `lastActiveAt` is when that run started. In `list --json`, `newestThread` is
+the last one created and `freshestThread` the most recently active, so to find
+where work in a branch left off, use `freshestThread`.
 
 In the app, open **Thread graph** in the sidebar, choose **Show in graph** in a
 thread's menu, or open the **Graph** tab in a thread's side panel.
