@@ -5,7 +5,6 @@ import {
   type PluginSidebarThreadIndicator,
 } from "@get-bb/plugin-sdk/app";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { InfoRowTime } from "@/components/ui/info-list-row";
 import { cn } from "@/lib/utils";
 import {
   isRunning,
@@ -18,6 +17,7 @@ import {
 import { layoutLanes, type LaneRow } from "../layout.js";
 import { Lanes } from "./lanes.js";
 import { BranchMenu, ThreadMenu } from "./thread-menu.js";
+import { lastActiveLabel, ThreadTimes } from "./times.js";
 import { useLiveTitle } from "./use-live-title.js";
 
 const COLLAPSED_ROWS = 12;
@@ -137,9 +137,13 @@ function ThreadRow({
             {projectName}
           </span>
         )}
-        <span className="flex w-12 shrink-0 justify-end">
-          <InfoRowTime timestamp={thread.createdAt} now={now} />
-        </span>
+        <ThreadTimes
+          thread={thread}
+          now={now}
+          freshest={
+            branch.threads.length > 1 && thread.id === branch.freshest.id
+          }
+        />
       </li>
     </ThreadMenu>
   );
@@ -176,6 +180,7 @@ export const BranchSection = memo(function BranchSection({
       ? total
       : Math.min(total, rowsToShow(branch, text));
   const older = total - shown;
+  const freshestHidden = branch.threads.indexOf(branch.freshest) >= shown;
 
   return (
     <section aria-label={branch.title} data-branch-id={branch.id}>
@@ -219,6 +224,9 @@ export const BranchSection = memo(function BranchSection({
           className={QUIET_BUTTON}
         >
           Show {older} older {older === 1 ? "thread" : "threads"}
+          {freshestHidden
+            ? `, last active ${lastActiveLabel(branch.freshest, now)}`
+            : null}
         </button>
       ) : null}
     </section>

@@ -40,6 +40,7 @@ function graphThread(thread: ThreadEntry): GraphThread {
     title: thread.title ?? (fallback === "" ? "Untitled thread" : fallback),
     status: thread.status,
     createdAt: thread.createdAt,
+    lastActiveAt: thread.statusChangedAt,
     archived: thread.archivedAt !== null,
     archivedWith: [
       ...new Set([thread.parentThreadId, thread.lifecycleOwnerThreadId]),

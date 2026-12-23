@@ -14,6 +14,7 @@ import { BranchSection, QUIET_BUTTON } from "./branch-section.js";
 import { followGraphTo } from "./follow-graph.js";
 import { LoadError } from "./load-error.js";
 import { PANEL_PATH, threadSubPath } from "./route.js";
+import { TimeHeadings } from "./times.js";
 import { useMinute } from "./use-minute.js";
 
 const NO_PROJECT_NAMES: ReadonlyMap<string, string> = new Map();
@@ -53,14 +54,17 @@ export function GraphTab({ threadId }: ExperimentalThreadTabProps) {
       <div className="flex flex-col gap-3">
         {query.error ? <LoadError error={query.error} /> : null}
         {branch !== null ? (
-          <BranchSection
-            key={branch.id}
-            branch={branch}
-            projectNames={NO_PROJECT_NAMES}
-            now={now}
-            focusedId={threadId}
-            onOpenThread={followGraphTo}
-          />
+          <>
+            <TimeHeadings className="-mb-3" />
+            <BranchSection
+              key={branch.id}
+              branch={branch}
+              projectNames={NO_PROJECT_NAMES}
+              now={now}
+              focusedId={threadId}
+              onOpenThread={followGraphTo}
+            />
+          </>
         ) : query.error ? null : (
           <EmptyState
             message={
