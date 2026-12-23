@@ -33,6 +33,7 @@ import { BranchSection, QUIET_BUTTON } from "./branch-section.js";
 import { LinkLegend } from "./lanes.js";
 import { LoadError } from "./load-error.js";
 import { focusedThreadId, PANEL_PATH } from "./route.js";
+import { TimeHeadings } from "./times.js";
 import { useBranchFilter } from "./use-branch-filter.js";
 import { useMinute } from "./use-minute.js";
 
@@ -163,7 +164,9 @@ function AllBranches({
               : "No branches match these filters."
           }
         />
-      ) : null}
+      ) : (
+        <TimeHeadings className="sticky -top-4 z-20 -mt-4 -mb-4 bg-background pt-4 pb-1" />
+      )}
       {shown.slice(0, limit).map((branch) => (
         <BranchSection
           key={branch.id}
@@ -282,13 +285,16 @@ function OneBranch({
           message="This thread is not in the graph. Hidden and deleted threads are left out."
         />
       ) : (
-        <BranchSection
-          key={branch.id}
-          branch={branch}
-          projectNames={projectNames}
-          now={now}
-          focusedId={threadId}
-        />
+        <>
+          <TimeHeadings className="sticky -top-4 z-20 -mt-4 -mb-4 bg-background pt-4 pb-1" />
+          <BranchSection
+            key={branch.id}
+            branch={branch}
+            projectNames={projectNames}
+            now={now}
+            focusedId={threadId}
+          />
+        </>
       )}
     </PanelBody>
   );
