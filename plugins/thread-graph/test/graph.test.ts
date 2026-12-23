@@ -46,13 +46,32 @@ describe("buildBranches", () => {
     ]);
   });
 
-  it("given separate groups, when built, then the group with the newest thread comes first", () => {
-    const branches = buildBranches(
-      [thread("a", 1), thread("b", 9), thread("c", 2), thread("d", 5)],
+  it("given an old root that was used again, when built, then its branch comes first and its rows stay in creation order", () => {
+    const [first, second] = buildBranches(
+      [
+        thread("a", 1, { lastActiveAt: 20 }),
+        thread("b", 3),
+        thread("c", 2),
+        thread("d", 9),
+      ],
       [link("a", "b"), link("c", "d")],
     );
 
-    expect(branches.map(({ id }) => id)).toEqual(["a", "c"]);
+    expect(first).toMatchObject({ id: "a", freshest: { id: "a" } });
+    expect(first!.threads.map(({ id }) => id)).toEqual(["b", "a"]);
+    expect(second).toMatchObject({ id: "c", freshest: { id: "d" } });
+  });
+
+  it("given a thread that has been running for a while, when built, then it is fresher than one that just finished", () => {
+    const [branch] = buildBranches(
+      [
+        thread("a", 1, { status: "active", lastActiveAt: 5 }),
+        thread("b", 2, { lastActiveAt: 9 }),
+      ],
+      [link("a", "b")],
+    );
+
+    expect(branch!.freshest.id).toBe("a");
   });
 
   it("given a child that also mentions its parent, when built, then the pair keeps only the child link", () => {

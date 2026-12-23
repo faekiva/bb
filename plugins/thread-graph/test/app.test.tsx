@@ -93,10 +93,10 @@ describe("given linked and unlinked threads", () => {
       branch.querySelector('[data-thread-status-glyph="runtime"]'),
     ).not.toBeNull();
     expect(rowIds(view.container)).toEqual([
-      "thr_older",
-      "thr_old",
       "thr_build",
       "thr_plan",
+      "thr_older",
+      "thr_old",
     ]);
   });
 
@@ -131,9 +131,9 @@ describe("given linked and unlinked threads", () => {
     fireEvent.click(view.getByRole("switch", { name: "Unlinked threads" }));
     await vi.waitFor(() =>
       expect(rowIds(view.container)).toEqual([
-        "thr_alone",
         "thr_build",
         "thr_plan",
+        "thr_alone",
       ]),
     );
   });
@@ -166,6 +166,69 @@ describe("given linked and unlinked threads", () => {
     await view.emitRealtime(GRAPH_CHANNEL, {});
 
     expect(await view.findByRole("link", { name: "Newest" })).toBeTruthy();
+  });
+});
+
+describe("given a root thread that was used again after its handoffs", () => {
+  const HOUR = 3_600_000;
+
+  function reusedRoot(count: number): GraphSnapshot {
+    const now = Date.now();
+    const graph = longBranch(count);
+    return {
+      ...graph,
+      threads: graph.threads.map((entry, index) => ({
+        ...entry,
+        createdAt: now - (count - index) * 24 * HOUR,
+        lastActiveAt:
+          index === 0 ? now - 2 * HOUR : now - (count - index) * 24 * HOUR,
+      })),
+    };
+  }
+
+  function times(container: HTMLElement, id: string) {
+    const row = container.querySelector(`[data-thread-id="${id}"]`)!;
+    return {
+      shown: [...row.querySelectorAll("time")].map((time) => time.textContent),
+      freshest: row.querySelector("[data-freshest]") !== null,
+    };
+  }
+
+  it("when the branch is drawn, then the root shows both times and is marked as the freshest", async () => {
+    const view = renderPanel(() => reusedRoot(3));
+    await view.findByRole("link", { name: "Title thr_0" });
+
+    expect(rowIds(view.container)).toEqual(["thr_2", "thr_1", "thr_0"]);
+    expect(times(view.container, "thr_0")).toEqual({
+      shown: ["Created 3d", "Last active 2h"],
+      freshest: true,
+    });
+    expect(times(view.container, "thr_2")).toEqual({
+      shown: ["Created 1d", "Last active 1d"],
+      freshest: false,
+    });
+  });
+
+  it("when a thread is running, then it shows as active now however long ago it started", async () => {
+    const graph = reusedRoot(3);
+    graph.threads[1] = { ...graph.threads[1]!, status: "active" };
+    const view = renderPanel(() => graph);
+    await view.findByRole("link", { name: "Title thr_1" });
+
+    expect(times(view.container, "thr_1")).toEqual({
+      shown: ["Created 2d", "Last active now"],
+      freshest: true,
+    });
+    expect(times(view.container, "thr_0").freshest).toBe(false);
+  });
+
+  it("when the root is below the fold, then the button says how fresh the hidden threads are", async () => {
+    const view = renderPanel(() => reusedRoot(15));
+    expect(
+      await view.findByRole("button", {
+        name: "Show 3 older threads, last active 2h",
+      }),
+    ).toBeTruthy();
   });
 });
 
