@@ -1568,7 +1568,9 @@ equivalent is `commandDescriptionsEnabled` above.
 The builtin Thread Graph plugin adds a **Thread graph** sidebar panel that draws
 threads as a git-style graph. Child threads, handoffs, forks and `@` thread
 mentions join threads into branches. It has no settings; the panel's filters
-last until the window reloads. **Show in graph** in the thread menu opens one
+last until the window reloads. Each thread shows when it was created and when it
+was last active, and the most recently active branch comes first.
+**Show in graph** in the thread menu opens one
 thread's branch, and the **Graph** tab in a thread's side panel shows the current
 thread's branch. Right-click a thread or a branch heading for actions such as
 archive, restore and continue in a new thread. `bb thread-graph list` (`--text`, `--project`, `--open`,
