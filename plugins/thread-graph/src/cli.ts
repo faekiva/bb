@@ -3,6 +3,7 @@ import {
   buildBranches,
   filterBranches,
   findBranch,
+  isRunning,
   openCount,
   plural,
   RELATION,
@@ -37,14 +38,21 @@ function resolveProject(
   return project.id;
 }
 
+function minute(timestamp: number): string {
+  return `${new Date(timestamp).toISOString().slice(0, 16)}Z`;
+}
+
+function lastActive(thread: GraphThread): string {
+  return `last active ${isRunning(thread) ? "now" : minute(thread.lastActiveAt)}`;
+}
+
 function threadLine(thread: GraphThread, links: readonly GraphLink[]): string {
   const state = thread.archived ? "archived" : thread.status;
   const relations = links
     .filter((link) => link.to === thread.id)
     .map((link) => `${RELATION[link.kind]} ${link.from}`);
-  const date = new Date(thread.createdAt).toISOString().slice(0, 16);
   const suffix = relations.length === 0 ? "" : `  (${relations.join(", ")})`;
-  return `${thread.id}  ${date}Z  ${state}  ${thread.title}${suffix}`;
+  return `${thread.id}  created ${minute(thread.createdAt)}  ${lastActive(thread)}  ${state}  ${thread.title}${suffix}`;
 }
 
 export function createThreadGraphCli(load: () => Promise<GraphSnapshot>) {
@@ -55,7 +63,7 @@ export function createThreadGraphCli(load: () => Promise<GraphSnapshot>) {
       "Threads belong to the same branch when one is a child, handoff or fork of the other, or a prompt in one mentions the other.",
     commands: {
       list: cliCommand({
-        summary: "List branches, the one with the newest thread first",
+        summary: "List branches, the most recently active first",
         options: {
           text: {
             type: "string",
@@ -102,6 +110,7 @@ export function createThreadGraphCli(load: () => Promise<GraphSnapshot>) {
                   threadCount: branch.threads.length,
                   openCount: openCount(branch),
                   newestThread: branch.threads[0],
+                  freshestThread: branch.freshest,
                 })),
               }),
             };
@@ -114,7 +123,7 @@ export function createThreadGraphCli(load: () => Promise<GraphSnapshot>) {
             stdout: [
               ...shown.map(
                 (branch) =>
-                  `${branch.id}  ${plural(branch.threads.length, "thread")}, ${openCount(branch)} open  ${branch.title}`,
+                  `${branch.id}  ${plural(branch.threads.length, "thread")}, ${openCount(branch)} open  ${lastActive(branch.freshest)}  ${branch.title}`,
               ),
               ...more(branches.length, shown.length),
             ].join("\n"),
