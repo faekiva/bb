@@ -33,6 +33,7 @@ const SNAPSHOT: GraphSnapshot = {
   ],
   links: [link("thr_old", "thr_open", "handoff")],
   projects: [],
+  mentionsPending: false,
 };
 
 function server({
@@ -67,7 +68,7 @@ async function openMenu(
     { subPath: "" },
     {
       experimental_rpcContract: threadGraphRpcContract,
-      rpc: { graph: () => snapshot },
+      rpc: { graph: () => snapshot, lastGraph: () => null },
       sdk,
     },
   );
@@ -184,6 +185,7 @@ const CHAIN: GraphSnapshot = {
     link("thr_second", "thr_later", "handoff"),
   ],
   projects: [],
+  mentionsPending: false,
 };
 
 describe("given a thread with open earlier threads", () => {
@@ -262,7 +264,7 @@ describe("given a branch heading", () => {
       { subPath: "" },
       {
         experimental_rpcContract: threadGraphRpcContract,
-        rpc: { graph: () => SNAPSHOT },
+        rpc: { graph: () => SNAPSHOT, lastGraph: () => null },
         sdk,
       },
     );
@@ -290,7 +292,7 @@ describe("given the Graph tab beside a thread", () => {
       { threadId, environment: null } as never,
       {
         experimental_rpcContract: threadGraphRpcContract,
-        rpc: { branch },
+        rpc: { branch, lastBranch: () => null },
         sdk: server().sdk,
       },
     );
@@ -356,6 +358,7 @@ describe("given the Graph tab beside a thread", () => {
       threads: [thread("thr_alone", 1)],
       links: [],
       projects: [],
+      mentionsPending: false,
     });
     expect(await view.findByText(/No linked threads yet/)).toBeTruthy();
   });
