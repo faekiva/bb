@@ -78,6 +78,8 @@ function threadAt(
   };
 }
 
+type Harness = ReturnType<typeof createFakePluginHost>["harness"];
+
 const hosts: { dispose(): Promise<void> }[] = [];
 
 function setup(threads: Thread[], prompts: Prompt[] = []) {
@@ -109,14 +111,28 @@ function setup(threads: Thread[], prompts: Prompt[] = []) {
   });
   plugin(fake.bb);
   hosts.push(fake.harness);
-  const { behavior } = fake.harness;
+  return { ...drive(fake.harness), listThreads, listPrompts };
+}
+
+function drive(harness: Harness) {
+  const { behavior } = harness;
+  const load = async () =>
+    graphSnapshotSchema.parse(await behavior.callRpc("graph", {}));
   return {
-    harness: fake.harness,
+    harness,
     behavior,
-    listThreads,
-    listPrompts,
-    load: async () =>
-      graphSnapshotSchema.parse(await behavior.callRpc("graph", {})),
+    load,
+    loadWithMentions: () =>
+      vi.waitFor(async () => {
+        const graph = await load();
+        expect(graph.mentionsPending).toBe(false);
+        return graph;
+      }, 5_000),
+    restart: async () => {
+      const next = await harness.lifecycle.reload(plugin);
+      hosts.push(next.harness);
+      return drive(next.harness);
+    },
   };
 }
 
@@ -140,11 +156,11 @@ const FAMILY = [
 
 describe("graph rpc", () => {
   it("links children, handoffs, forks and mentioned threads", async () => {
-    const { load } = setup(FAMILY, [
+    const { loadWithMentions } = setup(FAMILY, [
       prompt("p1", "thr_e", "look at this", [mention("thr_d")]),
     ]);
 
-    const graph = await load();
+    const graph = await loadWithMentions();
 
     expect(graph.links).toHaveLength(4);
     expect(graph.links).toEqual(
@@ -189,13 +205,13 @@ describe("graph rpc", () => {
   });
 
   it("reads a handoff from a renamed thread's prompt and ignores unknown threads", async () => {
-    const { load } = setup(FAMILY, [
+    const { loadWithMentions } = setup(FAMILY, [
       prompt("p1", "thr_f", "Continue from @thread:thr_e", [mention("thr_e")]),
       prompt("p2", "thr_f", "see", [mention("thr_gone")]),
       prompt("p3", "thr_e", "text only @thread:thr_a"),
     ]);
 
-    const { links } = await load();
+    const { links } = await loadWithMentions();
 
     const touching = links.filter((link) =>
       [link.from, link.to].some((id) => id === "thr_e" || id === "thr_f"),
@@ -207,7 +223,7 @@ describe("graph rpc", () => {
     const threads = Array.from({ length: 1_001 }, (_, index) =>
       threadAt(`thr_${index}`, index),
     );
-    const prompts = Array.from({ length: 201 }, (_, index) =>
+    const prompts = Array.from({ length: 21 }, (_, index) =>
       prompt(
         `p${index + 1}`,
         "thr_1",
@@ -215,24 +231,134 @@ describe("graph rpc", () => {
         index === 0 ? [mention("thr_0")] : [],
       ),
     );
-    const { load, listThreads, listPrompts } = setup(threads, prompts);
+    const { load, loadWithMentions, listThreads, listPrompts } = setup(
+      threads,
+      prompts,
+    );
+    await load();
+    expect(listThreads).toHaveBeenCalledTimes(3);
+    await vi.waitFor(() => expect(listPrompts).toHaveBeenCalledTimes(2));
 
-    const graph = await load();
+    const graph = await loadWithMentions();
 
     expect(graph.threads).toHaveLength(1_001);
     expect(graph.links).toEqual([
       { from: "thr_0", to: "thr_1", kind: "mention" },
     ]);
-    expect(listThreads).toHaveBeenCalledTimes(3);
-    expect(listPrompts).toHaveBeenCalledTimes(2);
+  });
+
+  it("draws the other links before the prompt history has been read", async () => {
+    const { load, loadWithMentions, listPrompts, harness } = setup(FAMILY, [
+      prompt("p1", "thr_e", "see", [mention("thr_f")]),
+    ]);
+    const real = listPrompts.getMockImplementation()!;
+    let finishHistory = () => {};
+    const history = new Promise<void>((resolve) => {
+      finishHistory = resolve;
+    });
+    listPrompts.mockImplementationOnce(async (args) => {
+      await history;
+      return real(args);
+    });
+
+    const early = await load();
+    const signalsBefore = harness.realtimeSignals.length;
+    finishHistory();
+    await vi.waitFor(() =>
+      expect(harness.realtimeSignals.length).toBe(signalsBefore + 1),
+    );
+    const late = await loadWithMentions();
+
+    expect(early.mentionsPending).toBe(true);
+    expect(early.links.map(({ kind }) => kind).sort()).toEqual([
+      "child",
+      "fork",
+      "handoff",
+    ]);
+    expect(harness.realtimeSignals.at(-1)?.channel).toBe(GRAPH_CHANNEL);
+    expect(late.links).toContainEqual({
+      from: "thr_f",
+      to: "thr_e",
+      kind: "mention",
+    });
+  });
+
+  it("keeps mention links over a restart and reads one small page instead of the history", async () => {
+    const prompts = Array.from({ length: 50 }, (_, index) =>
+      prompt(
+        `p${index + 1}`,
+        "thr_e",
+        "x",
+        index === 0 ? [mention("thr_f")] : [],
+      ),
+    );
+    const first = setup(FAMILY, prompts);
+    await first.loadWithMentions();
+    const second = await first.restart();
+    first.listPrompts.mockClear();
+
+    const graph = await second.load();
+
+    expect(graph.mentionsPending).toBe(false);
+    expect(graph.links).toContainEqual({
+      from: "thr_f",
+      to: "thr_e",
+      kind: "mention",
+    });
+    expect(first.listPrompts.mock.calls.map(([args]) => args)).toEqual([
+      expect.objectContaining({ limit: "20" }),
+    ]);
+  });
+
+  it("reads the whole history after a restart that interrupted the first read", async () => {
+    const prompts = Array.from({ length: 50 }, (_, index) =>
+      prompt(
+        `p${index + 1}`,
+        "thr_e",
+        "x",
+        index === 0 ? [mention("thr_f")] : [],
+      ),
+    );
+    const first = setup(FAMILY, prompts);
+    await first.load();
+    const second = await first.restart();
+
+    const { links } = await second.loadWithMentions();
+
+    expect(links).toContainEqual({
+      from: "thr_f",
+      to: "thr_e",
+      kind: "mention",
+    });
+  });
+
+  it("answers the last graph and branch without reading anything", async () => {
+    const { behavior, load, listThreads } = setup(FAMILY);
+    const before = await behavior.callRpc("lastGraph", {});
+    const graph = await load();
+    listThreads.mockClear();
+
+    const last = await behavior.callRpc("lastGraph", {});
+    const branch = graphSnapshotSchema.parse(
+      await behavior.callRpc("lastBranch", { threadId: "thr_b" }),
+    );
+    const unknown = await behavior.callRpc("lastBranch", {
+      threadId: "thr_gone",
+    });
+
+    expect(before).toBeNull();
+    expect(last).toEqual(graph);
+    expect(branch.threads).toHaveLength(4);
+    expect(unknown).toBeNull();
+    expect(listThreads).not.toHaveBeenCalled();
   });
 
   it("reads only new prompts on later loads", async () => {
-    const prompts = Array.from({ length: 1_500 }, (_, index) =>
+    const prompts = Array.from({ length: 300 }, (_, index) =>
       prompt(`p${index + 1}`, "thr_e", "x"),
     );
-    const { load, listPrompts } = setup(FAMILY, prompts);
-    await load();
+    const { load, loadWithMentions, listPrompts } = setup(FAMILY, prompts);
+    await loadWithMentions();
     listPrompts.mockClear();
     for (let index = 0; index < 150; index += 1) {
       prompts.push(prompt(`p${2_000 + index}`, "thr_e", "x"));
@@ -246,11 +372,15 @@ describe("graph rpc", () => {
       to: "thr_e",
       kind: "mention",
     });
-    expect(listPrompts).toHaveBeenCalledTimes(2);
+    expect(listPrompts.mock.calls.map(([args]) => args?.limit)).toEqual([
+      "20",
+      "100",
+      "100",
+    ]);
   });
 
   it("continues a prompt load that failed part way", async () => {
-    const prompts = Array.from({ length: 300 }, (_, index) =>
+    const prompts = Array.from({ length: 30 }, (_, index) =>
       prompt(
         `p${index + 1}`,
         "thr_e",
@@ -258,21 +388,34 @@ describe("graph rpc", () => {
         index === 0 ? [mention("thr_f")] : [],
       ),
     );
-    const { load, listPrompts } = setup(FAMILY, prompts);
+    const { load, loadWithMentions, listPrompts, harness } = setup(
+      FAMILY,
+      prompts,
+    );
     const real = listPrompts.getMockImplementation()!;
     listPrompts
       .mockImplementationOnce(real)
       .mockRejectedValueOnce(new Error("history unavailable"));
 
-    await expect(load()).rejects.toThrow("history unavailable");
-    const { links } = await load();
+    await load();
+    await vi.waitFor(() =>
+      expect(harness.inspection.logEntries).toContainEqual(
+        expect.objectContaining({
+          level: "warn",
+          message: expect.stringContaining("history unavailable"),
+        }),
+      ),
+    );
+    expect(listPrompts).toHaveBeenCalledTimes(2);
+    await load();
+    await vi.waitFor(() => expect(listPrompts).toHaveBeenCalledTimes(3));
+    const { links } = await loadWithMentions();
 
     expect(links).toContainEqual({
       from: "thr_f",
       to: "thr_e",
       kind: "mention",
     });
-    expect(listPrompts).toHaveBeenCalledTimes(3);
   });
 
   it("shares one queued load between requests that arrive together", async () => {
@@ -302,6 +445,19 @@ describe("graph signal", () => {
 });
 
 describe("bb thread-graph", () => {
+  it("waits for the prompt history, so mentions are never missing", async () => {
+    const { behavior } = setup(FAMILY, [
+      ...Array.from({ length: 30 }, (_, index) =>
+        prompt(`p${index + 2}`, "thr_f", "x"),
+      ),
+      prompt("p1", "thr_f", "see", [mention("thr_e")]),
+    ]);
+
+    const shown = await behavior.runCli(["show", "thr_f"]);
+
+    expect(shown.stdout).toContain("(mentions thr_e)");
+  });
+
   it("lists linked branches and reports how many it left out", async () => {
     const { behavior } = setup([
       ...FAMILY,
