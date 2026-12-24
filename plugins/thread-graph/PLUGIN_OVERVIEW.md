@@ -14,7 +14,7 @@ See your conversations the way a git client shows commits: every thread is a nod
 
 ## How it works
 
-The plugin reads your thread list for parents, forks and handoffs, and your prompt history for mentions. Threads joined by any chain of links form one branch. When two threads are linked in more than one way, the graph draws one line, preferring handoff, then child, fork, and mention. The graph refreshes when threads are created, change state, are archived, or are deleted. Threads change only when you pick an action from a menu.
+The plugin reads your thread list for parents, forks and handoffs, and your prompt history for mentions. Threads joined by any chain of links form one branch. When two threads are linked in more than one way, the graph draws one line, preferring handoff, then child, fork, and mention. The first time it runs, it reads your whole prompt history in the background and saves the links it finds in its own database; the graph is drawn right away, and mention links are added when that finishes. After that it reads only new prompts. The graph refreshes when threads are created, change state, are archived, or are deleted. Threads change only when you pick an action from a menu.
 
 ## How times work
 
@@ -26,4 +26,5 @@ Threads stay in the order they were created, so lines always run down to older t
 - **Continue in new thread** does not replace text you already have on the New thread screen.
 - Only thread mentions picked from the `@` menu count. A thread id typed as plain text is ignored, except in a prompt that starts with `Continue from @thread:<id>`.
 - bb's prompt history leaves out prompts sent by agents and the first prompt of a child thread, so mentions there are not drawn.
+- A mention stays in the graph after you edit it out of a message.
 - Hidden and deleted threads are left out. Archived threads are dimmed.
