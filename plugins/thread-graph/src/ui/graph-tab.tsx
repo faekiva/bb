@@ -13,6 +13,7 @@ import { ArchiveConfirmProvider } from "./archive-confirm.js";
 import { BranchSection, QUIET_BUTTON } from "./branch-section.js";
 import { followGraphTo } from "./follow-graph.js";
 import { LoadError } from "./load-error.js";
+import { MentionsPending } from "./mentions-pending.js";
 import { PANEL_PATH, threadSubPath } from "./route.js";
 import { TimeHeadings } from "./times.js";
 import { useMinute } from "./use-minute.js";
@@ -40,7 +41,13 @@ export function GraphTab({ threadId }: ExperimentalThreadTabProps) {
     missedChange.current = false;
     void refetch();
   }, [refetch, visible]);
-  const snapshot = query.data;
+  const last = useRpcQuery({
+    contract: threadGraphRpcContract,
+    method: "lastBranch",
+    input,
+    enabled: query.data === undefined,
+  });
+  const snapshot = query.data ?? last.data ?? undefined;
   const branch = useMemo(
     () =>
       snapshot === undefined
@@ -53,6 +60,7 @@ export function GraphTab({ threadId }: ExperimentalThreadTabProps) {
     <ArchiveConfirmProvider>
       <div className="flex flex-col gap-3">
         {query.error ? <LoadError error={query.error} /> : null}
+        {snapshot?.mentionsPending ? <MentionsPending /> : null}
         {branch !== null ? (
           <>
             <TimeHeadings className="-mb-3" />

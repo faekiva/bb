@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { createThreadGraphCli } from "./src/cli.js";
 import {
@@ -6,6 +7,7 @@ import {
   findBranch,
   type GraphThread,
 } from "./src/graph.js";
+import { createLinkStore } from "./src/link-store.js";
 import {
   createPromptLinks,
   linksFromThread,
@@ -20,6 +22,7 @@ import { createSerialLoader } from "./src/serial.js";
 
 const THREAD_PAGE_SIZE = 500;
 const SIGNAL_DELAY_MS = 1_000;
+const HISTORY_PAUSE_MS = 50;
 
 const THREAD_EVENTS = [
   "thread.created",
@@ -57,16 +60,26 @@ function onlyBranch(snapshot: GraphSnapshot, threadId: string): GraphSnapshot {
     threads: branch?.threads ?? [],
     links: branch?.links ?? [],
     projects: snapshot.projects,
+    mentionsPending: snapshot.mentionsPending,
   };
 }
 
 export default function threadGraphPlugin(bb: BbPluginApi): void {
   const controller = new AbortController();
   const { signal } = controller;
-  const promptLinks = createPromptLinks(
-    (args) => bb.sdk.experimental_promptHistory.list(args),
+  const publishChange = () => bb.realtime.publish(GRAPH_CHANNEL, {});
+  const promptLinks = createPromptLinks({
+    list: (args) => bb.sdk.experimental_promptHistory.list(args),
+    store: createLinkStore(bb.storage),
     signal,
-  );
+    pause: () => delay(HISTORY_PAUSE_MS, undefined, { signal }),
+    onHistoryRead: publishChange,
+    onHistoryFailed: (error) =>
+      bb.log.warn(
+        `Reading prompt history for thread mentions failed; the next graph load continues it: ${error instanceof Error ? error.message : String(error)}`,
+      ),
+  });
+  let lastSnapshot: GraphSnapshot | null = null;
 
   async function readThreads(): Promise<ThreadEntry[]> {
     const byId = new Map<string, ThreadEntry>();
@@ -88,14 +101,16 @@ export default function threadGraphPlugin(bb: BbPluginApi): void {
       promptLinks.refresh(),
       bb.sdk.projects.list({ includePersonal: true, signal }),
     ]);
-    return {
+    lastSnapshot = {
       threads: threads.map(graphThread),
       links: dedupeLinks(
-        [...threads.flatMap(linksFromThread), ...fromPrompts],
+        [...threads.flatMap(linksFromThread), ...fromPrompts.links],
         new Set(threads.map((thread) => thread.id)),
       ),
       projects: projects.map(({ id, name }) => ({ id, name })),
+      mentionsPending: fromPrompts.pending,
     };
+    return lastSnapshot;
   });
 
   let signalTimer: ReturnType<typeof setTimeout> | null = null;
@@ -103,20 +118,31 @@ export default function threadGraphPlugin(bb: BbPluginApi): void {
     bb.events.on(name, () => {
       signalTimer ??= setTimeout(() => {
         signalTimer = null;
-        bb.realtime.publish(GRAPH_CHANNEL, {});
+        publishChange();
       }, SIGNAL_DELAY_MS);
     });
   }
 
   bb.rpc.register(threadGraphRpcContract, {
     graph: () => graph.load(),
+    lastGraph: () => lastSnapshot,
     branch: async ({ threadId }) => onlyBranch(await graph.load(), threadId),
+    lastBranch: ({ threadId }) => {
+      if (lastSnapshot === null) return null;
+      const branch = onlyBranch(lastSnapshot, threadId);
+      return branch.threads.length === 0 ? null : branch;
+    },
   });
-  bb.cli.register(createThreadGraphCli(() => graph.load()));
+  bb.cli.register(
+    createThreadGraphCli(async () => {
+      await promptLinks.whenHistoryRead();
+      return graph.load();
+    }),
+  );
 
   bb.onDispose(async () => {
     if (signalTimer !== null) clearTimeout(signalTimer);
     controller.abort();
-    await graph.settled();
+    await Promise.all([graph.settled(), promptLinks.settled()]);
   });
 }
