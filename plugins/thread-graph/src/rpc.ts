@@ -4,6 +4,12 @@ import { LINK_KINDS } from "./graph.js";
 
 export const GRAPH_CHANNEL = "graph-changed";
 
+export const graphLinkSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+  kind: z.enum(LINK_KINDS),
+});
+
 export const graphSnapshotSchema = z.object({
   threads: z.array(
     z.object({
@@ -17,22 +23,25 @@ export const graphSnapshotSchema = z.object({
       archivedWith: z.array(z.string()),
     }),
   ),
-  links: z.array(
-    z.object({
-      from: z.string(),
-      to: z.string(),
-      kind: z.enum(LINK_KINDS),
-    }),
-  ),
+  links: z.array(graphLinkSchema),
   projects: z.array(z.object({ id: z.string(), name: z.string() })),
+  mentionsPending: z.boolean(),
 });
 
 export type GraphSnapshot = z.infer<typeof graphSnapshotSchema>;
 
 export const threadGraphRpcContract = defineRpcContract({
   graph: { input: z.object({}).strict(), output: graphSnapshotSchema },
+  lastGraph: {
+    input: z.object({}).strict(),
+    output: graphSnapshotSchema.nullable(),
+  },
   branch: {
     input: z.object({ threadId: z.string() }).strict(),
     output: graphSnapshotSchema,
+  },
+  lastBranch: {
+    input: z.object({ threadId: z.string() }).strict(),
+    output: graphSnapshotSchema.nullable(),
   },
 });

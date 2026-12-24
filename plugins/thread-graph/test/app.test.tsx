@@ -52,6 +52,7 @@ const SNAPSHOT: GraphSnapshot = {
     { id: "proj_a", name: "Alpha" },
     { id: "proj_b", name: "Beta" },
   ],
+  mentionsPending: false,
 };
 
 function longBranch(count: number): GraphSnapshot {
@@ -60,17 +61,22 @@ function longBranch(count: number): GraphSnapshot {
     threads: ids.map((id, index) => thread(id, index)),
     links: ids.slice(1).map((id, index) => link(ids[index]!, id, "handoff")),
     projects: [],
+    mentionsPending: false,
   };
 }
 
 function renderPanel(
   graph: () => GraphSnapshot | Promise<GraphSnapshot>,
   subPath = "",
+  lastGraph: () => GraphSnapshot | null = () => null,
 ) {
   return renderSlot(
     panel,
     { subPath },
-    { experimental_rpcContract: threadGraphRpcContract, rpc: { graph } },
+    {
+      experimental_rpcContract: threadGraphRpcContract,
+      rpc: { graph, lastGraph },
+    },
   );
 }
 
@@ -166,6 +172,39 @@ describe("given linked and unlinked threads", () => {
     await view.emitRealtime(GRAPH_CHANNEL, {});
 
     expect(await view.findByRole("link", { name: "Newest" })).toBeTruthy();
+  });
+});
+
+describe("given a graph the server has already built", () => {
+  it("when the panel opens, then the last graph shows until the fresh one arrives", async () => {
+    let answer = (_graph: GraphSnapshot) => {};
+    const fresh = new Promise<GraphSnapshot>((resolve) => {
+      answer = resolve;
+    });
+    const view = renderPanel(
+      () => fresh,
+      "",
+      () => SNAPSHOT,
+    );
+    await view.findByRole("link", { name: "Build the graph" });
+
+    answer({
+      ...SNAPSHOT,
+      threads: SNAPSHOT.threads.map((entry) =>
+        entry.id === "thr_build" ? { ...entry, title: "Fresh title" } : entry,
+      ),
+    });
+
+    expect(await view.findByRole("link", { name: "Fresh title" })).toBeTruthy();
+    expect(view.queryByRole("link", { name: "Build the graph" })).toBeNull();
+  });
+
+  it("when older prompts are still being read, then the panel says links may be missing", async () => {
+    const view = renderPanel(() => ({ ...SNAPSHOT, mentionsPending: true }));
+
+    expect((await view.findByRole("status")).textContent).toContain(
+      "Still reading older prompts",
+    );
   });
 });
 

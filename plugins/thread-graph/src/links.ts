@@ -1,5 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { handoffSource, type GraphLink } from "./graph.js";
+import type { LinkStore } from "./link-store.js";
 
 export type ThreadEntry = Awaited<
   ReturnType<BbPluginApi["sdk"]["threads"]["list"]>
@@ -8,8 +9,9 @@ export type ThreadEntry = Awaited<
 type ListHistory = BbPluginApi["sdk"]["experimental_promptHistory"]["list"];
 type HistoryEntry = Awaited<ReturnType<ListHistory>>["entries"][number];
 
-const FULL_PAGE_LIMIT = "200";
-const NEWER_PAGE_LIMIT = "100";
+const OLDER_PAGE_LIMIT = "20";
+const FIRST_NEWER_PAGE_LIMIT = "20";
+const NEXT_NEWER_PAGE_LIMIT = "100";
 
 export function linksFromThread(
   thread: Pick<
@@ -53,57 +55,95 @@ export function linksFromPrompt(
   return links;
 }
 
-export function createPromptLinks(list: ListHistory, signal: AbortSignal) {
-  const links: GraphLink[] = [];
-  const knownIds = new Set<string>();
+export interface PromptLinksOptions {
+  list: ListHistory;
+  store: LinkStore;
+  signal: AbortSignal;
+  pause: () => Promise<void>;
+  onHistoryRead: () => void;
+  onHistoryFailed: (error: unknown) => void;
+}
+
+export function createPromptLinks({
+  list,
+  store,
+  signal,
+  pause,
+  onHistoryRead,
+  onHistoryFailed,
+}: PromptLinksOptions) {
   let olderCursor: string | null = null;
-  let loaded = false;
+  let historyRead: Promise<void> | null = null;
 
-  function commit(entries: readonly HistoryEntry[]) {
-    for (const entry of entries) {
-      if (knownIds.has(entry.id)) continue;
-      knownIds.add(entry.id);
-      links.push(...linksFromPrompt(entry));
-    }
+  async function readPage(limit: string, cursor: string | null) {
+    signal.throwIfAborted();
+    const page = await list({
+      limit,
+      ...(cursor === null ? {} : { cursor }),
+      signal,
+    });
+    signal.throwIfAborted();
+    return page;
   }
 
-  async function loadAll() {
-    while (!loaded) {
-      signal.throwIfAborted();
-      const page = await list({
-        limit: FULL_PAGE_LIMIT,
-        ...(olderCursor === null ? {} : { cursor: olderCursor }),
-        signal,
-      });
-      commit(page.entries);
+  function save(entries: readonly HistoryEntry[]) {
+    store.save(
+      entries.map((entry) => ({ id: entry.id, links: linksFromPrompt(entry) })),
+    );
+  }
+
+  async function readHistory() {
+    for (;;) {
+      const page = await readPage(OLDER_PAGE_LIMIT, olderCursor);
+      save(page.entries);
       olderCursor = page.nextCursor;
-      loaded = olderCursor === null;
+      if (olderCursor === null) break;
+      await pause();
     }
+    store.markComplete();
   }
 
-  async function loadNewer() {
+  function ensureHistoryRead(): Promise<void> {
+    if (historyRead === null) {
+      historyRead = readHistory().finally(() => {
+        historyRead = null;
+      });
+      historyRead.then(onHistoryRead, (error: unknown) => {
+        if (!signal.aborted) onHistoryFailed(error);
+      });
+    }
+    return historyRead;
+  }
+
+  async function readNewer() {
     const entries: HistoryEntry[] = [];
+    let limit = FIRST_NEWER_PAGE_LIMIT;
     let cursor: string | null = null;
     do {
-      signal.throwIfAborted();
-      const page: Awaited<ReturnType<ListHistory>> = await list({
-        limit: NEWER_PAGE_LIMIT,
-        ...(cursor === null ? {} : { cursor }),
-        signal,
-      });
+      const page: Awaited<ReturnType<ListHistory>> = await readPage(
+        limit,
+        cursor,
+      );
       entries.push(...page.entries);
-      cursor = page.entries.some((entry) => knownIds.has(entry.id))
+      cursor = page.entries.some((entry) => store.hasRead(entry.id))
         ? null
         : page.nextCursor;
+      limit = NEXT_NEWER_PAGE_LIMIT;
     } while (cursor !== null);
-    commit(entries);
+    save(entries);
   }
 
   return {
-    async refresh(): Promise<readonly GraphLink[]> {
-      if (loaded) await loadNewer();
-      else await loadAll();
-      return links;
+    async refresh(): Promise<{ links: GraphLink[]; pending: boolean }> {
+      if (store.isComplete()) await readNewer();
+      else void ensureHistoryRead();
+      return { links: store.links(), pending: !store.isComplete() };
+    },
+    async whenHistoryRead(): Promise<void> {
+      if (!store.isComplete()) await ensureHistoryRead();
+    },
+    async settled(): Promise<void> {
+      await historyRead?.catch(() => undefined);
     },
   };
 }
