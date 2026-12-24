@@ -32,6 +32,7 @@ import { ArchiveConfirmProvider } from "./archive-confirm.js";
 import { BranchSection, QUIET_BUTTON } from "./branch-section.js";
 import { LinkLegend } from "./lanes.js";
 import { LoadError } from "./load-error.js";
+import { MentionsPending } from "./mentions-pending.js";
 import { focusedThreadId, PANEL_PATH } from "./route.js";
 import { TimeHeadings } from "./times.js";
 import { useBranchFilter } from "./use-branch-filter.js";
@@ -50,7 +51,13 @@ export function GraphPanel({ subPath }: PluginNavPanelProps) {
   useRealtime(GRAPH_CHANNEL, () => {
     void query.refetch();
   });
-  const snapshot = query.data;
+  const last = useRpcQuery({
+    contract: threadGraphRpcContract,
+    method: "lastGraph",
+    input: NO_INPUT,
+    enabled: query.data === undefined,
+  });
+  const snapshot = query.data ?? last.data ?? undefined;
   const branches = useMemo(
     () =>
       snapshot === undefined
@@ -77,7 +84,12 @@ export function GraphPanel({ subPath }: PluginNavPanelProps) {
   }
 
   const threadId = focusedThreadId(subPath);
-  const notice = query.error ? <LoadError error={query.error} /> : null;
+  const notice = (
+    <>
+      {query.error ? <LoadError error={query.error} /> : null}
+      {snapshot.mentionsPending ? <MentionsPending /> : null}
+    </>
+  );
   return (
     <ArchiveConfirmProvider>
       {threadId === null ? (
