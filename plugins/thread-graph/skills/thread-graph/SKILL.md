@@ -32,6 +32,10 @@ where work in a branch left off, use `freshestThread`.
 In the app, open **Thread graph** in the sidebar, choose **Show in graph** in a
 thread's menu, or open the **Graph** tab in a thread's side panel.
 
+The first command after the plugin is installed waits while it reads the whole
+prompt history for mentions, which can take a minute or more. The links it finds
+are saved, so later commands read only new prompts.
+
 ## Acting on a branch
 
 The graph's right-click menus have CLI equivalents. Take thread ids and their
@@ -49,4 +53,5 @@ archived state from `bb thread-graph show <thread-id> --json`, then use
   starts with `Continue from @thread:<id>`.
 - Prompt history leaves out prompts sent by agents and the first prompt of a
   child thread, so mentions there are missing.
+- A mention stays in the graph after it is edited out of a message.
 - Hidden and deleted threads are left out.
