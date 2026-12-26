@@ -694,7 +694,6 @@ const providerEventOptions = [
                   "machine-environment",
                   "project-environment",
                   "thread-token",
-                  "workspace-environment",
                 ]),
               })
               .strict(),

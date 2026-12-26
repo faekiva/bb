@@ -1,4 +1,5 @@
 import type { ThreadEventItemPresentation } from "./item-presentation.js";
+import { WORKSPACE_ENVRC_REASON } from "./project.js";
 import type { ThreadEventType } from "./provider-event.js";
 import { sliceUtf16Head } from "@bb/text-utils";
 
@@ -114,14 +115,15 @@ export function convertLegacyStoredThreadEvent(
       };
     }
     case "provider.env-resolved": {
-      const entries = stored.data.entries;
+      const current = convertWorkspaceEnvironmentSources(stored);
+      const entries = current.data.entries;
       if (!Array.isArray(entries) || !entries.some(isLegacyEnvEntry)) {
-        return stored;
+        return current;
       }
       return {
-        type: stored.type,
+        type: current.type,
         data: {
-          ...stored.data,
+          ...current.data,
           entries: entries.map((entry) => {
             if (!isRecord(entry)) return entry;
             const { value: _value, ...rest } = entry;
@@ -133,6 +135,36 @@ export function convertLegacyStoredThreadEvent(
     default:
       return stored;
   }
+}
+
+function isWorkspaceEnvironmentEntry(
+  entry: unknown,
+): entry is Record<string, unknown> {
+  return (
+    isRecord(entry) &&
+    isRecord(entry.source) &&
+    entry.source.core === "workspace-environment"
+  );
+}
+
+function convertWorkspaceEnvironmentSources(
+  stored: StoredThreadEventShape,
+): StoredThreadEventShape {
+  const entries = stored.data.entries;
+  if (!Array.isArray(entries) || !entries.some(isWorkspaceEnvironmentEntry)) {
+    return stored;
+  }
+  return {
+    type: stored.type,
+    data: {
+      ...stored.data,
+      entries: entries.map((entry: unknown) =>
+        isWorkspaceEnvironmentEntry(entry)
+          ? { ...entry, source: "shell", reason: WORKSPACE_ENVRC_REASON }
+          : entry,
+      ),
+    },
+  };
 }
 
 function isLegacyEnvEntry(entry: unknown): boolean {

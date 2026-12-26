@@ -1,3 +1,4 @@
+import { WORKSPACE_ENVRC_REASON } from "@bb/domain";
 import type {
   AgentRuntimeContributedEnvEntry,
   AgentRuntimeShellEnvironment,
@@ -63,8 +64,7 @@ export interface ResolvedThreadEnvironmentEntry {
           | "machine-git"
           | "machine-environment"
           | "project-environment"
-          | "thread-token"
-          | "workspace-environment";
+          | "thread-token";
       };
   value?: string;
   reason?: string;
@@ -92,7 +92,7 @@ export function resolveThreadEnvironment(args: ResolveThreadEnvironmentArgs): {
   const entries: ResolvedThreadEnvironmentEntry[] = Object.entries(envVars).map(
     ([name, value]) =>
       Object.hasOwn(workspaceEnv, name) && workspaceEnv[name] === value
-        ? { name, source: { core: "workspace-environment" } }
+        ? { name, source: "shell", reason: WORKSPACE_ENVRC_REASON }
         : { name, source: "shell" },
   );
   for (const contribution of args.contributedEnv) {

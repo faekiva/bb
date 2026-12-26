@@ -267,6 +267,39 @@ describe("legacy thread event conversion", () => {
     };
     expect(convertLegacyStoredThreadEvent(current)).toBe(current);
   });
+
+  it("reads a provider.env-resolved row that named the workspace environment as shell with its .envrc reason", () => {
+    const event = parseStoredThreadEvent({
+      type: "provider.env-resolved",
+      threadId: "thread-1",
+      providerThreadId: "provider-1",
+      scope: threadScope(),
+      data: {
+        entries: [
+          { name: "PATH", source: { core: "workspace-environment" } },
+          { name: "HOME", source: "shell" },
+          {
+            name: "ANTHROPIC_BASE_URL",
+            source: { plugin: "account-pool" },
+            value: "http://127.0.0.1:4000/hub",
+            reason: "Routed through the Account Pooler hub",
+          },
+        ],
+      },
+    });
+    expect(event).toMatchObject({
+      entries: [
+        { name: "PATH", source: "shell", reason: "workspace .envrc" },
+        { name: "HOME", source: "shell" },
+        {
+          name: "ANTHROPIC_BASE_URL",
+          source: { plugin: "account-pool" },
+          value: "http://127.0.0.1:4000/hub",
+          reason: "Routed through the Account Pooler hub",
+        },
+      ],
+    });
+  });
 });
 
 describe("legacy tool-item adapter", () => {
