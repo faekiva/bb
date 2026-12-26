@@ -78,7 +78,10 @@ describe("resolveThreadEnvironment", () => {
 
   it("lets the workspace's .envrc fill gaps but never override bb's own configuration", () => {
     const result = resolveThreadEnvironment({
-      baseShellEnv: { PATH: "/usr/bin", BB_SERVER_URL: "http://127.0.0.1:3334" },
+      baseShellEnv: {
+        PATH: "/usr/bin",
+        BB_SERVER_URL: "http://127.0.0.1:3334",
+      },
       workspaceEnv: {
         PATH: "/dev-shell/bin:/usr/bin",
         GLEAM_HOME: "/dev-shell/gleam",
@@ -105,7 +108,7 @@ describe("resolveThreadEnvironment", () => {
     });
     expect(result.entries).toEqual(
       expect.arrayContaining([
-        { name: "PATH", source: { core: "workspace-environment" } },
+        { name: "PATH", source: "shell", reason: "workspace .envrc" },
         {
           name: "GLEAM_HOME",
           source: { core: "project-environment" },

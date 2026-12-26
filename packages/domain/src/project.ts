@@ -15,6 +15,8 @@ export type WorkspaceEnvironmentPolicy = z.infer<
   typeof workspaceEnvironmentPolicySchema
 >;
 
+export const WORKSPACE_ENVRC_REASON = "workspace .envrc";
+
 export const projectSchema = z.object({
   id: z.string(),
   kind: projectKindSchema,
