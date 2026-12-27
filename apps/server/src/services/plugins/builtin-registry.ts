@@ -340,6 +340,11 @@ export const BUILTIN_PLUGINS = [
     pluginId: "bb--thread-graph",
     defaultEnabled: true,
   },
+  {
+    name: "status-card",
+    pluginId: "bb--status-card",
+    defaultEnabled: true,
+  },
 ].map((plugin): BundledPluginDefinition => ({
   ...plugin,
   autoInstall: true,
