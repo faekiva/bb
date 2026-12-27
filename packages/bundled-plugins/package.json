@@ -72,6 +72,7 @@
     "bb-plugin-bb--storage-retention": "workspace:*",
     "bb-plugin-bb--bots": "workspace:*",
     "bb-plugin-bb--neuralwatt-ai": "workspace:*",
-    "bb-plugin-bb--thread-graph": "workspace:*"
+    "bb-plugin-bb--thread-graph": "workspace:*",
+    "bb-plugin-bb--status-card": "workspace:*"
   }
 }

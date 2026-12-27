@@ -276,5 +276,9 @@
   "thread-graph": {
     "category": "thread-content",
     "screenshots": []
+  },
+  "status-card": {
+    "category": "thread-content",
+    "screenshots": []
   }
 }
