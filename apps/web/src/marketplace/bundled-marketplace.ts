@@ -18,7 +18,6 @@ export const UNLISTED_BUNDLED_PLUGINS: ReadonlySet<string> = new Set([
   "provider-claude-code",
   "provider-codex",
   "provider-pi",
-  "thread-inbox",
 ]);
 
 export const INSTALL_ON_REQUEST_BUNDLED_PLUGINS: ReadonlySet<string> = new Set([

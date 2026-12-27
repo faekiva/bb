@@ -326,11 +326,6 @@ export const BUILTIN_PLUGINS = [
     defaultEnabled: true,
   },
   {
-    name: "thread-inbox",
-    pluginId: "thread-inbox",
-    defaultEnabled: true,
-  },
-  {
     name: "thinking-traces",
     pluginId: "thinking-traces",
     defaultEnabled: true,
