@@ -50,7 +50,6 @@ const UNPREFIXED_BUNDLED_PLUGIN_IDS = [
   "tasks",
   "theme-preview",
   "thinking-traces",
-  "thread-inbox",
   "thread-list",
   "workflows",
 ];
