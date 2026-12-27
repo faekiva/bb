@@ -1600,6 +1600,13 @@ archive, restore and continue in a new thread. `bb thread-graph list` (`--text`,
 `--limit`, `--json`) and `bb thread-graph show <thread-id>` (`--limit`,
 `--json`) print the same branches. See the `thread-graph` skill.
 
+### Status Card
+
+The builtin Status Card plugin draws a fenced `status-card` code block in an
+agent's reply as a card with three fields: `Change`, `Goal` and `Verified`,
+which starts with Yes or No. A block missing any of them stays a normal code
+block. It has no settings and does not ask agents to write cards.
+
 ### Push notifications
 
 The builtin Push notifications plugin's `mobileEnabled`, `webEnabled`, and
