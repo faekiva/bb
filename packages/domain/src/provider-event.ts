@@ -694,11 +694,11 @@ const providerEventOptions = [
                   "machine-environment",
                   "project-environment",
                   "thread-token",
-                  "workspace-environment",
                 ]),
               })
               .strict(),
           ]),
+          workspaceEnvironment: z.literal(true).optional(),
           value: z.string().optional(),
           reason: z.string().optional(),
         })

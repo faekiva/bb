@@ -267,6 +267,72 @@ describe("legacy thread event conversion", () => {
     };
     expect(convertLegacyStoredThreadEvent(current)).toBe(current);
   });
+
+  it("reads a provider.env-resolved row that recorded the workspace environment as a core source", () => {
+    const event = parseStoredThreadEvent({
+      type: "provider.env-resolved",
+      threadId: "thread-1",
+      providerThreadId: "provider-1",
+      scope: threadScope(),
+      data: {
+        entries: [
+          { name: "PATH", source: { core: "workspace-environment" } },
+          {
+            name: "GLEAM_HOME",
+            source: { core: "machine-environment" },
+            reason: "Machine environment",
+          },
+        ],
+      },
+    });
+    expect(event).toEqual({
+      type: "provider.env-resolved",
+      threadId: "thread-1",
+      providerThreadId: "provider-1",
+      scope: threadScope(),
+      entries: [
+        { name: "PATH", source: "shell", workspaceEnvironment: true },
+        {
+          name: "GLEAM_HOME",
+          source: { core: "machine-environment" },
+          reason: "Machine environment",
+        },
+      ],
+    });
+  });
+
+  it("keeps a provider.env-resolved entry marked as the workspace environment", () => {
+    const current = {
+      type: "provider.env-resolved" as const,
+      data: {
+        entries: [
+          { name: "PATH", source: "shell", workspaceEnvironment: true },
+        ],
+      },
+    };
+    expect(convertLegacyStoredThreadEvent(current)).toBe(current);
+    expect(
+      parseStoredThreadEvent({
+        type: "provider.env-resolved",
+        threadId: "thread-1",
+        providerThreadId: "provider-1",
+        scope: threadScope(),
+        data: {
+          entries: [
+            { name: "PATH", source: "shell", workspaceEnvironment: true },
+          ],
+        },
+      }),
+    ).toEqual({
+      type: "provider.env-resolved",
+      threadId: "thread-1",
+      providerThreadId: "provider-1",
+      scope: threadScope(),
+      entries: [
+        { name: "PATH", source: "shell", workspaceEnvironment: true },
+      ],
+    });
+  });
 });
 
 describe("legacy tool-item adapter", () => {

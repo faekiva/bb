@@ -115,7 +115,14 @@ export function convertLegacyStoredThreadEvent(
     }
     case "provider.env-resolved": {
       const entries = stored.data.entries;
-      if (!Array.isArray(entries) || !entries.some(isLegacyEnvEntry)) {
+      if (
+        !Array.isArray(entries) ||
+        !entries.some(
+          (entry) =>
+            isLegacyEnvEntry(entry) ||
+            isLegacyWorkspaceEnvironmentEntry(entry),
+        )
+      ) {
         return stored;
       }
       return {
@@ -124,7 +131,15 @@ export function convertLegacyStoredThreadEvent(
           ...stored.data,
           entries: entries.map((entry) => {
             if (!isRecord(entry)) return entry;
-            const { value: _value, ...rest } = entry;
+            const upgraded = isLegacyWorkspaceEnvironmentEntry(entry)
+              ? {
+                  ...entry,
+                  source: "shell",
+                  workspaceEnvironment: true,
+                }
+              : entry;
+            if (!isLegacyEnvEntry(upgraded)) return upgraded;
+            const { value: _value, ...rest } = upgraded;
             return rest;
           }),
         },
@@ -140,6 +155,14 @@ function isLegacyEnvEntry(entry: unknown): boolean {
     isRecord(entry) &&
     entry.value !== undefined &&
     (entry.source === "shell" || typeof entry.value !== "string")
+  );
+}
+
+function isLegacyWorkspaceEnvironmentEntry(entry: unknown): boolean {
+  return (
+    isRecord(entry) &&
+    isRecord(entry.source) &&
+    entry.source.core === "workspace-environment"
   );
 }
 
