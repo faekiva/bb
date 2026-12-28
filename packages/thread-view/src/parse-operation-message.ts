@@ -589,11 +589,13 @@ export function parseOperationMessage(
     const detail = decoded.entries
       .map((entry) => {
         const source =
-          entry.source === "shell"
-            ? "shell"
-            : "plugin" in entry.source
-              ? entry.source.plugin
-              : entry.source.core;
+          entry.workspaceEnvironment === true
+            ? "workspace-environment"
+            : entry.source === "shell"
+              ? "shell"
+              : "plugin" in entry.source
+                ? entry.source.plugin
+                : entry.source.core;
         const reason = entry.reason ? ` — ${entry.reason}` : "";
         const value = entry.value === undefined ? "" : `=${entry.value}`;
         return `${entry.name}${value} (${source})${reason}`;

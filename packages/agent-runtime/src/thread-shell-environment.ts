@@ -63,9 +63,9 @@ export interface ResolvedThreadEnvironmentEntry {
           | "machine-git"
           | "machine-environment"
           | "project-environment"
-          | "thread-token"
-          | "workspace-environment";
+          | "thread-token";
       };
+  workspaceEnvironment?: true;
   value?: string;
   reason?: string;
 }
@@ -90,9 +90,9 @@ export function resolveThreadEnvironment(args: ResolveThreadEnvironmentArgs): {
   const workspaceEnv = args.workspaceEnv ?? {};
   const droppedContributions: DroppedThreadEnvironmentContribution[] = [];
   const entries: ResolvedThreadEnvironmentEntry[] = Object.entries(envVars).map(
-    ([name, value]) =>
+    ([name, value]): ResolvedThreadEnvironmentEntry =>
       Object.hasOwn(workspaceEnv, name) && workspaceEnv[name] === value
-        ? { name, source: { core: "workspace-environment" } }
+        ? { name, source: "shell", workspaceEnvironment: true }
         : { name, source: "shell" },
   );
   for (const contribution of args.contributedEnv) {
