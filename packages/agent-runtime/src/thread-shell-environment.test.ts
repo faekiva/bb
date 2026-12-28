@@ -105,7 +105,7 @@ describe("resolveThreadEnvironment", () => {
     });
     expect(result.entries).toEqual(
       expect.arrayContaining([
-        { name: "PATH", source: { core: "workspace-environment" } },
+        { name: "PATH", source: "shell", workspaceEnvironment: true },
         {
           name: "GLEAM_HOME",
           source: { core: "project-environment" },
