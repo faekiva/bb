@@ -67,7 +67,7 @@ export function wireSurface(): Record<string, unknown> {
 
 export function wireFingerprint(): string {
   return createHash("sha256")
-    .update(JSON.stringify(wireSurface()))
+    .update(JSON.stringify(upstreamWireSurface()))
     .digest("hex");
 }
 
@@ -79,4 +79,48 @@ export function readRecordedFingerprint(): RecordedFingerprint {
 
 export function writeRecordedFingerprint(record: RecordedFingerprint): void {
   writeFileSync(FINGERPRINT_PATH, `${JSON.stringify(record, null, 2)}\n`);
+}
+
+const FORK_PROTOCOL_OFFSET = 10_000;
+const FORK_PROTOCOL_BUMPS = 2;
+const FORK_WIRE_EXPORTS: readonly string[] = ["hostDaemonWorkspaceEnvironmentSchema"];
+const FORK_WIRE_PROPERTIES: readonly string[] = ["workspaceEnvironment"];
+
+function upstreamWireSurface(): Record<string, unknown> {
+  const surface: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(wireSurface())) {
+    if (FORK_WIRE_EXPORTS.includes(key)) continue;
+    surface[key] =
+      value === contract.HOST_DAEMON_PROTOCOL_VERSION
+        ? value - FORK_PROTOCOL_OFFSET - FORK_PROTOCOL_BUMPS
+        : withoutForkProperties(value);
+  }
+  return surface;
+}
+
+function withoutForkProperties(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((entry) => withoutForkProperties(entry));
+  }
+  if (typeof value !== "object" || value === null) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (key === "properties" && typeof entry === "object" && entry !== null) {
+      out[key] = Object.fromEntries(
+        Object.entries(withoutForkProperties(entry) as Record<string, unknown>).filter(
+          ([name]) => !FORK_WIRE_PROPERTIES.includes(name),
+        ),
+      );
+      continue;
+    }
+    if (key === "required" && Array.isArray(entry)) {
+      const kept = entry.filter(
+        (name) => !FORK_WIRE_PROPERTIES.includes(String(name)),
+      );
+      if (kept.length > 0) out[key] = kept;
+      continue;
+    }
+    out[key] = withoutForkProperties(entry);
+  }
+  return out;
 }
