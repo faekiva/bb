@@ -82,7 +82,7 @@ export function writeRecordedFingerprint(record: RecordedFingerprint): void {
 }
 
 const FORK_PROTOCOL_OFFSET = 10_000;
-const FORK_PROTOCOL_BUMPS = 2;
+const FORK_PROTOCOL_BUMPS = 3;
 const FORK_WIRE_EXPORTS: readonly string[] = ["hostDaemonWorkspaceEnvironmentSchema"];
 const FORK_WIRE_PROPERTIES: readonly string[] = ["workspaceEnvironment"];
 
