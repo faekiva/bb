@@ -23,6 +23,12 @@ describe("parseOperationMessage operation titles", () => {
           value: "http://127.0.0.1:3334/proxy",
           reason: "Route provider traffic",
         },
+        {
+          name: "GLEAM_HOME",
+          source: "shell",
+          workspaceEnvironment: true,
+          reason: "From the workspace's .envrc",
+        },
       ],
     };
     const message = parseOperationMessage(
@@ -44,6 +50,7 @@ describe("parseOperationMessage operation titles", () => {
       detail: [
         "PLUGIN_TOKEN (auth-proxy) — Authenticate provider traffic",
         "PROXY_URL=http://127.0.0.1:3334/proxy (auth-proxy) — Route provider traffic",
+        "GLEAM_HOME (workspace-environment) — From the workspace's .envrc",
       ].join("\n"),
     });
   });
