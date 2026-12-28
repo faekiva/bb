@@ -138,7 +138,6 @@ export function convertLegacyStoredThreadEvent(
                   workspaceEnvironment: true,
                 }
               : entry;
-            if (!isLegacyEnvEntry(upgraded)) return upgraded;
             const { value: _value, ...rest } = upgraded;
             return rest;
           }),
