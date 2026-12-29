@@ -1,8 +1,7 @@
 import type { ReactNode } from "react";
-import { Shell } from "@get-bb/plugin";
+import { Shell, Ui } from "@get-bb/plugin";
 import { definePlugin } from "@get-bb/plugin/app";
-import type { CodeFenceRendererProps } from "@get-bb/plugin/experimental-ui";
-import { Markdown } from "@get-bb/plugin/ui";
+import type { CodeFenceRendererProps } from "@get-bb/plugin/ui";
 import { Icon } from "@/components/ui/icon";
 import { isCompleteStatusCard, parseStatusCard } from "./card.js";
 
@@ -65,11 +64,11 @@ function StatusCardFence({ code, status, Original }: CodeFenceRendererProps) {
         className={`m-0 overflow-hidden rounded-lg border bg-surface-raised-solid ${tone.border}`}
       >
         <Row label="Change made" className="pt-2.5 pb-1">
-          <Markdown content={card.change} />
+          <Ui.Markdown content={card.change} />
         </Row>
         <Row label="Goal of change" className="pt-1 pb-2.5">
           <div className="font-medium">
-            <Markdown content={card.goal} />
+            <Ui.Markdown content={card.goal} />
           </div>
         </Row>
         <Row
@@ -85,7 +84,7 @@ function StatusCardFence({ code, status, Original }: CodeFenceRendererProps) {
                 {tone.label}
               </span>
               <div className="min-w-0">
-                <Markdown content={card.evidence} />
+                <Ui.Markdown content={card.evidence} />
               </div>
             </div>
           )}
@@ -96,7 +95,7 @@ function StatusCardFence({ code, status, Original }: CodeFenceRendererProps) {
 }
 
 export default definePlugin({
-  inject: [Shell],
+  inject: [Shell, Ui],
   apply(ctx) {
     ctx.shell.codeFenceRenderer.add({
       id: "status-card",

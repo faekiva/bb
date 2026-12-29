@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadPluginApp, renderSlot } from "@get-bb/plugin/testing/app";
+import { Shell } from "@get-bb/plugin";
+import { addedTo, loadPluginApp, renderSlot } from "@get-bb/plugin/testing/app";
 
 let app: Awaited<ReturnType<typeof loadPluginApp>>;
 
@@ -18,7 +19,7 @@ function render(
   code: string,
   status: "streaming" | "closed" | "unclosed" = "closed",
 ) {
-  return renderSlot(app.codeFenceRenderers[0]!, {
+  return renderSlot(addedTo(app, Shell, "codeFenceRenderer")[0]!, {
     code,
     language: "status-card",
     status,
