@@ -15,6 +15,10 @@ in one mentions the other, directly or through other threads.
   id, thread count, open count, last activity and title. Narrow it with `--text <title>`,
   `--project <id-or-name>` and `--open` (only branches with a thread that is not
   archived). `--limit` defaults to 20.
+- `bb thread-graph list --about <text>` finds branches by meaning, the closest
+  first, and names the closest thread in each. Use it when you know the subject
+  but not the title. It takes a few seconds, combines with the other options,
+  finds only Pi threads, and needs the Semantic search plugin.
 - `bb thread-graph show <thread-id>` prints the branch that contains a thread,
   newest thread first, with each thread's creation time, last activity, state and what it continues, is a
   child of, is a fork of, or mentions. `--limit` defaults to 50.
@@ -27,7 +31,9 @@ is `handoff`, `child`, `fork` or `mention`.
 or archiving it does not count. A running thread prints `last active now`, and
 its `lastActiveAt` is when that run started. In `list --json`, `newestThread` is
 the last one created and `freshestThread` the most recently active, so to find
-where work in a branch left off, use `freshestThread`.
+where work in a branch left off, use `freshestThread`. With `--about`, `matches`
+lists the threads found in the branch as `threadId`, `title` and `similarity`
+(0 to 1), closest first.
 
 In the app, open **Thread graph** in the sidebar, choose **Show in graph** in a
 thread's menu, or open the **Graph** tab in a thread's side panel.
@@ -48,7 +54,8 @@ archived state from `bb thread-graph show <thread-id> --json`, then use
 
 - Two threads linked in several ways get one link, preferring handoff, then
   child, fork, and mention.
-- `list` leaves out threads with no links; `show` accepts them.
+- `list` leaves out threads with no links, with `--about` too; `show` accepts
+  them. `bb thread search <query> --semantic` searches all threads.
 - A thread id typed as plain text is not a mention, except in a prompt that
   starts with `Continue from @thread:<id>`.
 - Prompt history leaves out prompts sent by agents and the first prompt of a

@@ -80,7 +80,7 @@ function compareByDate(
   return direction === "ascending" ? -difference : difference;
 }
 
-function sortRows(
+export function sortRows(
   rows: readonly PaletteThreadSearchRow[],
   sort: PaletteThreadSort,
   direction: PaletteThreadSortDirection,
@@ -91,7 +91,7 @@ function sortRows(
   );
 }
 
-function serverRow(
+export function serverRow(
   thread: ThreadListEntry,
   matches: readonly ThreadSearchMatch[],
   lifecycle: ThreadArchiveFilter,

@@ -1,4 +1,5 @@
 import type { PromptHistory } from "../prompt-history.js";
+import type { SemanticThreadSearch } from "../threads/semantic-thread-search.js";
 import type { EnvironmentRemoval, DynamicToolNamespace } from "@bb/domain";
 import type { MachineEnrollmentService } from "../machines/machine-services.js";
 import type { AiServices } from "../ai/ai-services.js";
@@ -98,6 +99,7 @@ export interface PluginServiceDeps {
   agentSkills?: Pick<AgentSkills, "connect">;
   skillRegistry?: Pick<SkillRegistry, "connect">;
   promptHistory?: Pick<PromptHistory, "connect">;
+  semanticThreadSearch?: Pick<SemanticThreadSearch, "connect">;
   terminalSessions?: Pick<TerminalSessions, "connect" | "shellsFor">;
   onSettingsChanged?: (pluginId: string) => void;
   onPluginsChanged?: () => void;

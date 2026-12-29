@@ -5,12 +5,13 @@ See your conversations the way a git client shows commits: every thread is a nod
 - **Thread graph** in the sidebar lists your branches, the most recently active first, with a line for every link between threads.
 - Four kinds of link join threads: handoffs, child threads, forks, and `@` mentions of one thread in another. Each has its own line style, shown in the legend.
 - Each thread shows when it was **created** and when it was last **active**. The most recently active thread in a branch is in bold, so you can tell a reused root thread from one you handed off and left.
-- Filter by title, project, or branches that still have open threads. **Unlinked threads** adds the threads that have no links.
+- Search by title. Below the matches, **Related** lists branches with a conversation that is close in meaning, if the Semantic search plugin is on.
+- Filter by project, or branches that still have open threads. **Unlinked threads** adds the threads that have no links.
 - **Show in graph** in a thread's menu opens the branch that thread belongs to.
 - The **Graph** tab in a thread's side panel shows the current thread's branch beside the conversation.
 - Right-click a thread (long-press on a phone) to open it in a split, continue it in a new thread, copy its link, rename it, archive it, or archive the open threads it leads back to. An archived thread offers **Restore**, which unarchives it and restores its environment if that is gone. An open thread whose environment is gone offers **Restore environment**.
 - Right-click a branch's heading to archive every open thread in it.
-- `bb thread-graph list` and `bb thread-graph show <thread-id>` print the same branches in the terminal, with `--json` for scripts.
+- `bb thread-graph list` and `bb thread-graph show <thread-id>` print the same branches in the terminal, with `--json` for scripts. `list --about <text>` finds branches by meaning.
 
 ## How it works
 

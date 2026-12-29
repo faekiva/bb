@@ -26,6 +26,7 @@ import {
   type ThreadListEntry,
 } from "@bb/domain";
 import type { ThreadSearchResponse } from "@bb/server-contract";
+import type { RelatedThreads } from "@/hooks/queries/related-thread-queries";
 import type { ThreadArchiveFilter } from "@/lib/thread-lifecycle-filter";
 import { CompactViewportOverrideProvider } from "@bb/shared-ui/hooks/use-compact-viewport";
 import { AppCommandProvider, useAppCommandHandler } from "./AppCommandProvider";
@@ -129,6 +130,7 @@ const modeState = vi.hoisted(() => ({
   recentError: false,
   searchLoading: false,
   searchError: false,
+  related: { data: undefined, status: "idle" } as RelatedThreads,
 }));
 const startThreadOpenReads = vi.hoisted(() => vi.fn());
 
@@ -310,6 +312,10 @@ vi.mock("@/hooks/queries/thread-search-queries", async (importOriginal) => {
   };
 });
 
+vi.mock("@/hooks/queries/related-thread-queries", () => ({
+  useRelatedThreads: (): RelatedThreads => modeState.related,
+}));
+
 function Handler({ command }: { command: AppCommandId }) {
   useAppCommandHandler(command, ({ target }) => {
     testState.calls.push(command);
@@ -477,6 +483,7 @@ afterEach(() => {
   modeState.recentError = false;
   modeState.searchLoading = false;
   modeState.searchError = false;
+  modeState.related = { data: undefined, status: "idle" };
   startThreadOpenReads.mockReset();
   routeNavigateMock.mockReset();
   openThreadInSplitMock.mockReset();
@@ -1741,6 +1748,126 @@ describe("CommandPalette", () => {
     expect(screen.queryByText("Couldn’t load threads")).toBeNull();
     fireEvent.change(input, { target: { value: "zz" } });
     await screen.findByText("Couldn’t load threads");
+  });
+
+  describe("given a plugin that finds threads by meaning", () => {
+    const related = (
+      hits: readonly { thread: ThreadListEntry; similarity: number }[],
+    ): RelatedThreads => {
+      const group = (archived: boolean) => {
+        const results = hits
+          .filter(({ thread }) => (thread.archivedAt !== null) === archived)
+          .map(({ thread, similarity }) => ({
+            thread,
+            similarity,
+            excerpt: `Excerpt ${thread.id}`,
+            matches: [],
+          }));
+        return { total: results.length, totalCapped: false, results };
+      };
+      return {
+        data: { active: group(false), archived: group(true) },
+        status: "idle",
+      };
+    };
+    const search = async (
+      value: string,
+      lifecycles: ThreadArchiveFilter[] = ["active", "archived"],
+    ) => {
+      renderPalette({ lifecycles });
+      await openThreadSearch();
+      const input = await screen.findByRole("combobox", {
+        name: "Search threads",
+      });
+      fireEvent.change(input, { target: { value } });
+      return input;
+    };
+    const relatedTitles = () =>
+      within(screen.getByRole("group", { name: "Related" }))
+        .getAllByRole("option")
+        .map((option) => option.textContent);
+
+    it("when threads match, then Related lists the others below them, closest first, with an excerpt", async () => {
+      const shown = makeThread("shown", { title: "Fix alerts" });
+      modeState.activeRecents = [shown];
+      modeState.related = related([
+        { thread: makeThread("far"), similarity: 0.61 },
+        { thread: shown, similarity: 0.9 },
+        { thread: makeThread("near"), similarity: 0.8 },
+        {
+          thread: makeThread("middle", { archivedAt: 1 }),
+          similarity: 0.7,
+        },
+      ]);
+      const input = await search("alerts");
+
+      expect(optionTitles()[0]).toContain("Fix alerts");
+      expect(relatedTitles()).toEqual([
+        expect.stringMatching(/Title near.*Excerpt near/),
+        expect.stringMatching(/Title middle.*Excerpt middle/),
+        expect.stringMatching(/Title far.*Excerpt far/),
+      ]);
+
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() => expect(routeNavigateMock).toHaveBeenCalledOnce());
+      expect(routeNavigateMock.mock.calls[0][0]).toContain("near");
+    });
+
+    it("when only active threads are shown, then Related leaves out archived ones", async () => {
+      modeState.related = related([
+        { thread: makeThread("gone", { archivedAt: 1 }), similarity: 0.9 },
+        { thread: makeThread("open"), similarity: 0.7 },
+      ]);
+      await search("alerts", ["active"]);
+
+      expect(relatedTitles()).toEqual([expect.stringContaining("Title open")]);
+    });
+
+    it("when there are many, then Show more reveals the rest", async () => {
+      modeState.related = related(
+        Array.from({ length: 8 }, (_, index) => ({
+          thread: makeThread(`related-${index}`),
+          similarity: 0.9 - index / 100,
+        })),
+      );
+      await search("alerts");
+      expect(relatedTitles()).toHaveLength(7);
+
+      fireEvent.click(
+        screen.getByRole("option", { name: "Show more related threads" }),
+      );
+      expect(relatedTitles()).toHaveLength(8);
+    });
+
+    it("when the search is running or failed, then a note says so below the matches", async () => {
+      modeState.activeRecents = [makeThread("shown", { title: "Fix alerts" })];
+      modeState.related = { data: undefined, status: "loading" };
+      const input = await search("alerts");
+      expect(screen.getByRole("status").textContent).toBe(
+        "Finding related threads…",
+      );
+      expect(optionTitles()).toHaveLength(1);
+
+      modeState.related = { data: undefined, status: "failed" };
+      fireEvent.change(input, { target: { value: "alert" } });
+      expect(screen.getByRole("status").textContent).toBe(
+        "Couldn’t find related threads",
+      );
+      fireEvent.change(input, { target: { value: "zz" } });
+      expect(screen.getByText("Couldn’t find related threads")).toBeTruthy();
+    });
+
+    it("when nothing matches by text yet, then the palette keeps searching until the related search ends", async () => {
+      modeState.related = { data: undefined, status: "waiting" };
+      const input = await search("alerts");
+      expect(screen.getByText("Searching threads")).toBeTruthy();
+
+      modeState.related = { data: undefined, status: "idle" };
+      fireEvent.change(input, { target: { value: "alert" } });
+      expect(screen.getByText("No matching threads")).toBeTruthy();
+      expect(screen.queryByRole("group", { name: "Related" })).toBeNull();
+    });
   });
 
   it("highlights the project name for threads listed by project", async () => {

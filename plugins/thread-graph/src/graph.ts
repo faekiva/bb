@@ -194,6 +194,42 @@ export function filterBranches(
   });
 }
 
+export interface RelatedThread {
+  threadId: string;
+  similarity: number;
+}
+
+export interface RelatedBranch {
+  branch: GraphBranch;
+  matches: (RelatedThread & { title: string })[];
+}
+
+export function relatedBranches(
+  branches: readonly GraphBranch[],
+  related: readonly RelatedThread[],
+): RelatedBranch[] {
+  const similarities = new Map(
+    related.map(({ threadId, similarity }) => [threadId, similarity]),
+  );
+  return branches
+    .map((branch) => ({
+      branch,
+      matches: branch.threads
+        .flatMap(({ id, title }) => {
+          const similarity = similarities.get(id);
+          return similarity === undefined
+            ? []
+            : [{ threadId: id, title, similarity }];
+        })
+        .sort((left, right) => right.similarity - left.similarity),
+    }))
+    .filter(({ matches }) => matches.length > 0)
+    .sort(
+      (left, right) =>
+        right.matches[0]!.similarity - left.matches[0]!.similarity,
+    );
+}
+
 export function findBranch(
   branches: readonly GraphBranch[],
   threadId: string,

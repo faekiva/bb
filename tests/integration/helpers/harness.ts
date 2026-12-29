@@ -73,6 +73,7 @@ import { createBbAppManagedConfigReloader } from "../../../apps/server/src/servi
 import { createNoopTelemetryService } from "../../../apps/server/src/services/system/telemetry.js";
 import { createTestAgentSkills } from "../../../apps/server/test/helpers/agent-skills.js";
 import { createTestPromptHistory } from "../../../apps/server/test/helpers/prompt-history.js";
+import { createSemanticThreadSearch } from "../../../apps/server/src/services/threads/semantic-thread-search.js";
 import { createTestSkillRegistry } from "../../../apps/server/test/helpers/skill-registry.js";
 import { createTestTerminalSessions } from "../../../apps/server/test/helpers/terminals.js";
 import { TerminalShells } from "../../../apps/server/src/services/terminals/terminal-shells.js";
@@ -399,6 +400,7 @@ async function startIntegrationServer(
     telemetry,
     skillRegistry: createTestSkillRegistry(),
     promptHistory: createTestPromptHistory(db),
+    semanticThreadSearch: createSemanticThreadSearch(),
     storedTimelines: createStoredTimelines({
       config,
       db,

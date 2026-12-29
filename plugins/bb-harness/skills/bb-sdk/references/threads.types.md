@@ -607,6 +607,7 @@
 ```ts
 {
   limitPerGroup?: string | number;
+  mode?: "semantic" | "text";
   query: string;
 }
 ```
