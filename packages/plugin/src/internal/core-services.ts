@@ -37,6 +37,7 @@ const moved = [
   "agent-skills",
   "ai-services",
   "prompt-history",
+  "semantic-thread-search",
   "skill-registry",
   "terminals",
 ] as const;

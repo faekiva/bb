@@ -7,6 +7,7 @@ import {
   GRAPH_CHANNEL,
   threadGraphRpcContract,
   type GraphSnapshot,
+  type RelatedThreads,
 } from "../src/rpc.js";
 import { resetBranchFilter } from "../src/ui/use-branch-filter.js";
 import { link, thread } from "./fixtures.js";
@@ -69,13 +70,16 @@ function renderPanel(
   graph: () => GraphSnapshot | Promise<GraphSnapshot>,
   subPath = "",
   lastGraph: () => GraphSnapshot | null = () => null,
+  related: () => RelatedThreads | Promise<RelatedThreads> = () => ({
+    status: "off",
+  }),
 ) {
   return renderSlot(
     panel,
     { subPath },
     {
       experimental_rpcContract: threadGraphRpcContract,
-      rpc: { graph, lastGraph },
+      rpc: { graph, lastGraph, related },
     },
   );
 }
@@ -172,6 +176,128 @@ describe("given linked and unlinked threads", () => {
     await view.emitRealtime(GRAPH_CHANNEL, {});
 
     expect(await view.findByRole("link", { name: "Newest" })).toBeTruthy();
+  });
+});
+
+describe("given a plugin that finds threads by meaning", () => {
+  const search = async (
+    text: string,
+    related: () => RelatedThreads | Promise<RelatedThreads>,
+    graph = SNAPSHOT,
+  ) => {
+    const view = renderPanel(
+      () => graph,
+      "",
+      () => null,
+      related,
+    );
+    fireEvent.change(await view.findByRole("searchbox"), {
+      target: { value: text },
+    });
+    return view;
+  };
+  const found = (...threads: [string, number][]): RelatedThreads => ({
+    status: "found",
+    threads: threads.map(([threadId, similarity]) => ({
+      threadId,
+      similarity,
+    })),
+  });
+
+  it("when a search has title matches, then they show at once and other branches follow under Related with the matched thread highlighted", async () => {
+    let answer = (_related: RelatedThreads) => {};
+    const view = await search(
+      "build",
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    await vi.waitFor(() =>
+      expect(rowIds(view.container)).toEqual(["thr_build", "thr_plan"]),
+    );
+    expect(view.getByText("Finding related branches…")).toBeTruthy();
+
+    await vi.waitFor(() =>
+      expect(view.inspection.rpcCalls).toContainEqual(
+        expect.objectContaining({
+          method: "related",
+          input: { text: "build" },
+        }),
+      ),
+    );
+    answer(found(["thr_plan", 0.9], ["thr_old", 0.7], ["thr_alone", 0.65]));
+
+    const related = await view.findByRole("region", { name: "Related" });
+    await vi.waitFor(() =>
+      expect(rowIds(related)).toEqual(["thr_older", "thr_old"]),
+    );
+    expect(rowIds(view.container)).toEqual([
+      "thr_build",
+      "thr_plan",
+      "thr_older",
+      "thr_old",
+    ]);
+    const highlighted = [
+      ...related.querySelectorAll("[data-thread-id].bg-surface-selected"),
+    ].map((row) => row.getAttribute("data-thread-id"));
+    expect(highlighted).toEqual(["thr_old"]);
+  });
+
+  it("when only meaning matches, then branches are ordered by their closest thread and the filters still apply", async () => {
+    const view = await search("alerts", () =>
+      found(
+        ["thr_alone", 0.95],
+        ["thr_older", 0.9],
+        ["thr_plan", 0.8],
+        ["thr_old", 0.6],
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(rowIds(view.container)).toEqual([
+        "thr_older",
+        "thr_old",
+        "thr_build",
+        "thr_plan",
+      ]),
+    );
+
+    fireEvent.click(view.getByRole("switch", { name: "Has open threads" }));
+    fireEvent.click(view.getByRole("switch", { name: "Unlinked threads" }));
+    await vi.waitFor(() =>
+      expect(rowIds(view.container)).toEqual([
+        "thr_alone",
+        "thr_build",
+        "thr_plan",
+      ]),
+    );
+  });
+
+  it("when an old thread of a long branch matches, then the rows reach down to it", async () => {
+    const view = await search(
+      "alerts",
+      () => found(["thr_2", 0.8]),
+      longBranch(20),
+    );
+    await vi.waitFor(() => expect(rowIds(view.container).at(-1)).toBe("thr_2"));
+  });
+
+  it("when the search fails, then the title matches stay and a note says so", async () => {
+    const view = await search("build", () => {
+      throw new Error("memory is down");
+    });
+    expect(
+      await view.findByText("Couldn’t find related branches"),
+    ).toBeTruthy();
+    expect(rowIds(view.container)).toEqual(["thr_build", "thr_plan"]);
+  });
+
+  it("when no plugin finds threads by meaning, then there is no Related group", async () => {
+    const view = await search("nothing like this", () => ({ status: "off" }));
+    expect(
+      await view.findByText("No branches match these filters."),
+    ).toBeTruthy();
+    expect(view.queryByRole("region", { name: "Related" })).toBeNull();
   });
 });
 

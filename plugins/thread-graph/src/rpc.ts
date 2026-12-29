@@ -28,6 +28,18 @@ export const graphSnapshotSchema = z.object({
   mentionsPending: z.boolean(),
 });
 
+export const relatedThreadsSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("found"),
+    threads: z.array(
+      z.object({ threadId: z.string(), similarity: z.number() }),
+    ),
+  }),
+  z.object({ status: z.literal("off") }),
+]);
+
+export type RelatedThreads = z.infer<typeof relatedThreadsSchema>;
+
 export type GraphSnapshot = z.infer<typeof graphSnapshotSchema>;
 
 export const threadGraphRpcContract = defineRpcContract({
@@ -43,5 +55,9 @@ export const threadGraphRpcContract = defineRpcContract({
   lastBranch: {
     input: z.object({ threadId: z.string() }).strict(),
     output: graphSnapshotSchema.nullable(),
+  },
+  related: {
+    input: z.object({ text: z.string().trim().min(2) }).strict(),
+    output: relatedThreadsSchema,
   },
 });

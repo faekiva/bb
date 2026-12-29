@@ -1,4 +1,5 @@
 import type { PromptHistory } from "./services/prompt-history.js";
+import type { SemanticThreadSearch } from "./services/threads/semantic-thread-search.js";
 import type { StoredTimelines } from "./services/threads/stored-timelines.js";
 import type { CustomProviderModel } from "@bb/config/bb-app-managed-config";
 import type { DbConnection, WalCheckpointer } from "@bb/db";
@@ -65,6 +66,7 @@ export interface AppDeps {
   agentSkills: AgentSkills;
   skillRegistry: SkillRegistry;
   promptHistory: PromptHistory;
+  semanticThreadSearch: SemanticThreadSearch;
   storedTimelines: StoredTimelines;
   skillTreeRegistry: SkillTreeRegistry;
   telemetry: TelemetryService;

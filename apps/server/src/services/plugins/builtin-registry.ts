@@ -317,6 +317,11 @@ export const BUILTIN_PLUGINS = [
     pluginId: "bb--status-card",
     defaultEnabled: true,
   },
+  {
+    name: "semantic-search",
+    pluginId: "bb--semantic-search",
+    defaultEnabled: true,
+  },
 ].map((plugin): BundledPluginDefinition => ({
   ...plugin,
   autoInstall: true,

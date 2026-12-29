@@ -48,6 +48,7 @@ import {
 } from "@bb/server-contract";
 import type { Hono } from "hono";
 import type { AppDeps } from "../../types.js";
+import { searchThreadsByMeaning } from "../../services/threads/semantic-thread-search.js";
 import { ApiError } from "../../errors.js";
 import {
   parseInteger,
@@ -365,7 +366,7 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
     );
   });
 
-  get(routes.search, (context, query) => {
+  get(routes.search, async (context, query) => {
     const searchQuery = query.query.trim();
     if (countNonWhitespaceChars(searchQuery) < 2) {
       throw new ApiError(
@@ -375,6 +376,16 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
       );
     }
     const limitPerGroup = parseSearchLimitPerGroup(query.limitPerGroup);
+    if (query.mode === "semantic") {
+      return context.json(
+        await searchThreadsByMeaning(deps, {
+          query: searchQuery,
+          limitPerGroup,
+          signal: context.req.raw.signal,
+          toEntries: (threads) => toThreadListEntryResponses(deps, { threads }),
+        }),
+      );
+    }
     return context.json(
       buildThreadSearchResponse(deps, {
         ...searchThreadsWithPendingInteractionState(deps.db, {

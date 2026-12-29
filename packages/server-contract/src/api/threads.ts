@@ -619,6 +619,8 @@ export const threadSearchResultSchema = z
   .object({
     thread: threadListEntrySchema,
     matches: z.array(threadSearchMatchSchema),
+    similarity: z.number().optional(),
+    excerpt: z.string().optional(),
   })
   .strict();
 
@@ -1122,6 +1124,7 @@ export type ThreadRunningResponse = z.infer<typeof threadRunningResponseSchema>;
 export const threadSearchQuerySchema = z.object({
   query: z.string().trim().min(2),
   limitPerGroup: z.string().regex(/^\d+$/).optional(),
+  mode: z.enum(["text", "semantic"]).optional(),
 });
 export type ThreadSearchQuery = z.infer<typeof threadSearchQuerySchema>;
 

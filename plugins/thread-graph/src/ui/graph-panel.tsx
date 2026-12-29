@@ -4,7 +4,13 @@ import {
   useRealtime,
   type PluginNavPanelProps,
 } from "@get-bb/plugin-sdk/app";
-import { useDeferredValue, useMemo, useState, type ReactNode } from "react";
+import {
+  useDeferredValue,
+  useId,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
@@ -20,6 +26,7 @@ import {
   buildBranches,
   filterBranches,
   findBranch,
+  relatedBranches,
   type BranchFilter,
   type GraphBranch,
 } from "../graph.js";
@@ -37,8 +44,18 @@ import { focusedThreadId, PANEL_PATH } from "./route.js";
 import { TimeHeadings } from "./times.js";
 import { useBranchFilter } from "./use-branch-filter.js";
 import { useMinute } from "./use-minute.js";
+import {
+  useRelatedThreads,
+  type RelatedSearch,
+} from "./use-related-threads.js";
 
 const BRANCH_PAGE_SIZE = 100;
+const RELATED_PAGE_SIZE = 10;
+const RELATED_NOTE: Record<RelatedSearch["status"], string | null> = {
+  idle: null,
+  loading: "Finding related branches…",
+  failed: "Couldn’t find related branches",
+};
 const ALL_PROJECTS = "all";
 const NO_INPUT = {};
 
@@ -145,13 +162,30 @@ function AllBranches({
   notice,
 }: BranchListProps & { projects: GraphSnapshot["projects"] }) {
   const now = useMinute();
+  const relatedHeadingId = useId();
   const [filter, setFilter] = useBranchFilter();
   const applied = useDeferredValue(filter);
   const [limit, setLimit] = useState(BRANCH_PAGE_SIZE);
+  const [relatedLimit, setRelatedLimit] = useState(RELATED_PAGE_SIZE);
+  const search = useRelatedThreads(filter.text);
   const shown = useMemo(
     () => filterBranches(branches, applied),
     [branches, applied],
   );
+  const related = useMemo(() => {
+    const matching = new Set(shown.map((branch) => branch.id));
+    return relatedBranches(
+      filterBranches(branches, { ...applied, text: "" }).filter(
+        (branch) => !matching.has(branch.id),
+      ),
+      search.threads,
+    ).map(({ branch, matches }) => ({
+      branch,
+      matchedIds: new Set(matches.map(({ threadId }) => threadId)),
+    }));
+  }, [branches, applied, shown, search.threads]);
+  const relatedNote = RELATED_NOTE[search.status];
+  const nothingFound = shown.length === 0 && related.length === 0;
 
   return (
     <PanelBody
@@ -162,18 +196,19 @@ function AllBranches({
           onChange={(change) => {
             setFilter(change);
             setLimit(BRANCH_PAGE_SIZE);
+            setRelatedLimit(RELATED_PAGE_SIZE);
           }}
         />
       }
     >
       {notice}
-      {shown.length === 0 ? (
+      {nothingFound ? (
         <EmptyState
           icon="GitBranch"
           message={
             branches.length === 0
               ? "No threads yet."
-              : "No branches match these filters."
+              : (relatedNote ?? "No branches match these filters.")
           }
         />
       ) : (
@@ -197,6 +232,42 @@ function AllBranches({
           Show more branches ({shown.length - limit} left)
         </button>
       ) : null}
+      {nothingFound || (relatedNote === null && related.length === 0) ? null : (
+        <section
+          aria-labelledby={relatedHeadingId}
+          className="flex flex-col gap-5"
+        >
+          <h2
+            id={relatedHeadingId}
+            className="-mb-3 px-2 text-xs text-subtle-foreground"
+          >
+            Related
+          </h2>
+          {relatedNote === null ? null : (
+            <p role="status" className="px-2 text-2xs text-muted-foreground">
+              {relatedNote}
+            </p>
+          )}
+          {related.slice(0, relatedLimit).map(({ branch, matchedIds }) => (
+            <BranchSection
+              key={branch.id}
+              branch={branch}
+              projectNames={projectNames}
+              now={now}
+              matchedIds={matchedIds}
+            />
+          ))}
+          {related.length > relatedLimit ? (
+            <button
+              type="button"
+              onClick={() => setRelatedLimit(relatedLimit + RELATED_PAGE_SIZE)}
+              className={`${QUIET_BUTTON} self-start`}
+            >
+              Show more related branches ({related.length - relatedLimit} left)
+            </button>
+          ) : null}
+        </section>
+      )}
     </PanelBody>
   );
 }
@@ -215,8 +286,8 @@ function FilterBar({
     <>
       <Input
         type="search"
-        aria-label="Filter by thread title"
-        placeholder="Filter by title"
+        aria-label="Search threads"
+        placeholder="Search threads"
         value={filter.text}
         onChange={(event) => onChange({ text: event.target.value })}
         className="h-7 w-48 text-xs"
