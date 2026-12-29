@@ -579,6 +579,9 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   contexts.follow("prompt-history", (provider) =>
     deps.promptHistory?.connect(provider),
   );
+  contexts.follow("semantic-thread-search", (provider) =>
+    deps.semanticThreadSearch?.connect(provider),
+  );
   contexts.follow("terminals", (provider, pluginId) =>
     deps.terminalSessions?.connect(provider, pluginId),
   );

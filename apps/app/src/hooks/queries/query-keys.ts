@@ -104,6 +104,7 @@ export interface ThreadListQueryFilters {
 interface ThreadSearchQueryFilters {
   query: ThreadSearchFilters["query"];
   limitPerGroup: NonNullable<ThreadSearchFilters["limitPerGroup"]>;
+  mode?: "semantic";
 }
 
 export type ArchivedThreadsKindFilter = "all" | "root" | "child";

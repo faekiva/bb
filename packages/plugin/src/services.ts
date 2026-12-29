@@ -50,6 +50,11 @@ export const PromptHistory: CoreService<
   {},
   Core.PromptHistory
 > = core("prompt-history", {});
+/** Finds threads by meaning. The bundled Semantic search plugin provides it. */
+export const SemanticThreadSearch: CoreService<
+  "semantic-thread-search",
+  Core.SemanticThreadSearch
+> = core("semantic-thread-search", {});
 export const DesktopBrowsers: CoreService<
   "desktop-browsers",
   Core.DesktopBrowsers,

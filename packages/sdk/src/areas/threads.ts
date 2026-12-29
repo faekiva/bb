@@ -925,6 +925,13 @@ export interface ThreadsArea {
    * unless the thread's `failedTurn` is set and its `retryQueued` is false.
    */
   retry(args: ThreadRetryArgs): Promise<ThreadRetryResult>;
+  /**
+   * Search threads and messages. `mode: "text"`, the default, finds threads
+   * that contain every word of `query`. `mode: "semantic"` finds threads whose
+   * conversation is close to `query` in meaning, closest first, each with a
+   * `similarity` from 0 to 1 and an `excerpt` in place of `matches`. It takes a few seconds, and fails with
+   * `not_configured` while no plugin provides it.
+   */
   search(args: ThreadSearchArgs): Promise<ThreadSearchResult>;
   send(args: ThreadSendArgs): Promise<ThreadSendResult>;
   /**
@@ -1168,6 +1175,7 @@ function eventWaitQuery(args: ThreadEventWaitArgs): ThreadEventWaitQuery {
 function searchQuery(args: ThreadSearchArgs): ThreadSearchQuery {
   return {
     limitPerGroup: decimalQueryValue(args.limitPerGroup),
+    mode: args.mode,
     query: args.query,
   };
 }

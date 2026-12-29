@@ -21,6 +21,7 @@ import { lastActiveLabel, ThreadTimes } from "./times.js";
 import { useLiveTitle } from "./use-live-title.js";
 
 const COLLAPSED_ROWS = 12;
+const NO_MATCHES: ReadonlySet<string> = new Set();
 
 export const QUIET_BUTTON =
   "rounded-md px-2 py-1 text-2xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none";
@@ -47,10 +48,13 @@ function relationsByThread(branch: GraphBranch): Map<string, string> {
   return relations;
 }
 
-function rowsToShow(branch: GraphBranch, text: string): number {
+function rowsToShow(
+  branch: GraphBranch,
+  isMatch: (thread: GraphThread) => boolean,
+): number {
   return branch.threads.reduce(
     (rows, thread, index) =>
-      matchesText(thread, text) ? Math.max(rows, index + 1) : rows,
+      isMatch(thread) ? Math.max(rows, index + 1) : rows,
     COLLAPSED_ROWS,
   );
 }
@@ -154,6 +158,7 @@ export interface BranchSectionProps {
   projectNames: ReadonlyMap<string, string>;
   now: number;
   text?: string;
+  matchedIds?: ReadonlySet<string>;
   focusedId?: string;
   onOpenThread?: (threadId: string) => void;
 }
@@ -163,6 +168,7 @@ export const BranchSection = memo(function BranchSection({
   projectNames,
   now,
   text = "",
+  matchedIds = NO_MATCHES,
   focusedId,
   onOpenThread,
 }: BranchSectionProps) {
@@ -175,10 +181,12 @@ export const BranchSection = memo(function BranchSection({
   const relations = useMemo(() => relationsByThread(branch), [branch]);
   const laneCount = lanes.reduce((most, row) => Math.max(most, row.width), 1);
   const total = branch.threads.length;
+  const isMatch = (thread: GraphThread) =>
+    matchedIds.has(thread.id) || matchesText(thread, text);
   const shown =
     expanded || focusedId !== undefined
       ? total
-      : Math.min(total, rowsToShow(branch, text));
+      : Math.min(total, rowsToShow(branch, isMatch));
   const older = total - shown;
   const freshestHidden = branch.threads.indexOf(branch.freshest) >= shown;
 
@@ -212,7 +220,7 @@ export const BranchSection = memo(function BranchSection({
             projectName={projectNames.get(thread.projectId)}
             now={now}
             focused={thread.id === focusedId}
-            matched={matchesText(thread, text)}
+            matched={isMatch(thread)}
             onOpenThread={onOpenThread}
           />
         ))}

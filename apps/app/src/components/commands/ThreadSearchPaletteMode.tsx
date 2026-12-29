@@ -39,6 +39,11 @@ import {
   hasThreadSearchableQuery,
   useThreadSearch,
 } from "@/hooks/queries/thread-search-queries";
+import {
+  useRelatedThreads,
+  type RelatedThreads,
+} from "@/hooks/queries/related-thread-queries";
+import { relatedThreadRows } from "@/lib/command-palette/palette-related-threads";
 import { useRouteNavigate } from "@/components/ui/app-route-anchor";
 import {
   NO_THREADS_MESSAGE,
@@ -70,26 +75,45 @@ const ARCHIVED_BESIDE_ACTIVE_LIMIT = 3;
 
 const NO_MATCHING_THREADS_MESSAGE = "No matching threads";
 
+type PaletteThreadGroup = ThreadArchiveFilter | "related";
+
+const PALETTE_THREAD_GROUPS = [
+  ...THREAD_LIFECYCLE_OPTIONS,
+  { value: "related", label: "Related" },
+] as const satisfies readonly { value: PaletteThreadGroup; label: string }[];
+
+const SHOW_MORE_LABEL: Record<PaletteThreadGroup, string> = {
+  active: "Show more threads",
+  archived: "Show more archived threads",
+  related: "Show more related threads",
+};
+
+const RELATED_NOTE: Record<RelatedThreads["status"], string | null> = {
+  idle: null,
+  waiting: null,
+  loading: "Finding related threads…",
+  failed: "Couldn’t find related threads",
+};
+
 interface ThreadSearchOption {
-  lifecycle: ThreadArchiveFilter;
+  group: PaletteThreadGroup;
   row: PaletteThreadSearchRow | null;
 }
 
 function optionKey(option: ThreadSearchOption): string {
-  return option.row?.id ?? `more:${option.lifecycle}`;
+  return option.row?.id ?? `more:${option.group}`;
 }
 
 function growShownCounts(
-  current: Partial<Record<ThreadArchiveFilter, number>>,
-  lifecycles: readonly ThreadArchiveFilter[],
+  current: Partial<Record<PaletteThreadGroup, number>>,
   options: readonly ThreadSearchOption[],
-): Partial<Record<ThreadArchiveFilter, number>> {
+): Partial<Record<PaletteThreadGroup, number>> {
   let next = current;
-  for (const lifecycle of lifecycles) {
+  for (const { value: group } of PALETTE_THREAD_GROUPS) {
     const shown = options.filter(
-      (option) => option.lifecycle === lifecycle && option.row !== null,
+      (option) => option.group === group && option.row !== null,
     ).length;
-    if (shown > (next[lifecycle] ?? 0)) next = { ...next, [lifecycle]: shown };
+    if (shown > (next[group] ?? 0)) next = { ...next, [group]: shown };
   }
   return next;
 }
@@ -127,11 +151,11 @@ export function ThreadSearchPaletteMode({
   );
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
-  const [expandedGroups, setExpandedGroups] = useState<ThreadArchiveFilter[]>(
+  const [expandedGroups, setExpandedGroups] = useState<PaletteThreadGroup[]>(
     [],
   );
   const [shownCounts, setShownCounts] = useState<
-    Partial<Record<ThreadArchiveFilter, number>>
+    Partial<Record<PaletteThreadGroup, number>>
   >({});
   const filterKey = `${lifecycles.join(",")}:${sort}:${sortDirection}`;
   const [previousFilterKey, setPreviousFilterKey] = useState(filterKey);
@@ -147,6 +171,7 @@ export function ThreadSearchPaletteMode({
     trimmedQuery.length === 0 ? { view: "full" } : undefined,
   );
   const threadSearch = useThreadSearch({ active: true, query });
+  const related = useRelatedThreads(query);
   const archived = usePaletteRecentArchivedThreads({
     enabled: trimmedQuery.length === 0 && lifecycles.includes("archived"),
   });
@@ -199,34 +224,64 @@ export function ThreadSearchPaletteMode({
     () => buildRows(threadSearch.data, searchResultsAreCurrent),
     [buildRows, threadSearch.data, searchResultsAreCurrent],
   );
+  const relatedRows = useMemo(
+    () =>
+      relatedThreadRows({
+        lifecycles,
+        now,
+        projectNamesById,
+        response: related.data,
+        shownRows: result.rows,
+        sort,
+        sortDirection,
+      }),
+    [
+      lifecycles,
+      now,
+      projectNamesById,
+      related.data,
+      result,
+      sort,
+      sortDirection,
+    ],
+  );
   const options = useMemo(() => {
-    return lifecycles.flatMap((lifecycle) => {
-      const rows = result.rows.filter((row) => row.lifecycle === lifecycle);
+    return PALETTE_THREAD_GROUPS.flatMap(({ value: group }) => {
+      const rows =
+        group === "related"
+          ? relatedRows
+          : result.rows.filter((row) => row.lifecycle === group);
       const limit =
-        lifecycle === "archived" && lifecycles.includes("active")
+        group === "archived" && lifecycles.includes("active")
           ? ARCHIVED_BESIDE_ACTIVE_LIMIT
           : GROUP_LIMIT;
-      const visible = expandedGroups.includes(lifecycle)
+      const visible = expandedGroups.includes(group)
         ? rows
         : rows.slice(
             0,
             Math.max(
               limit,
-              shownCounts[lifecycle] ?? 0,
+              shownCounts[group] ?? 0,
               rows.findIndex((row) => row.id === highlightedKey) + 1,
             ),
           );
       const groupOptions: ThreadSearchOption[] = visible.map((row) => ({
-        lifecycle,
+        group,
         row,
       }));
-      if (visible.length < rows.length)
-        groupOptions.push({ row: null, lifecycle });
+      if (visible.length < rows.length) groupOptions.push({ row: null, group });
       return groupOptions;
     });
-  }, [expandedGroups, highlightedKey, lifecycles, result, shownCounts]);
+  }, [
+    expandedGroups,
+    highlightedKey,
+    lifecycles,
+    relatedRows,
+    result,
+    shownCounts,
+  ]);
   const filterStateIsCurrent = previousFilterKey === filterKey;
-  const grownShownCounts = growShownCounts(shownCounts, lifecycles, options);
+  const grownShownCounts = growShownCounts(shownCounts, options);
   if (filterStateIsCurrent && grownShownCounts !== shownCounts) {
     setShownCounts(grownShownCounts);
   }
@@ -301,10 +356,10 @@ export function ThreadSearchPaletteMode({
   }, [activeIndex, options]);
 
   const selectOption = useCallback(
-    ({ row, lifecycle }: ThreadSearchOption, index: number, split = false) => {
+    ({ row, group }: ThreadSearchOption, index: number, split = false) => {
       if (row === null) {
         scrollOnNextHighlightRef.current = true;
-        setExpandedGroups((current) => [...current, lifecycle]);
+        setExpandedGroups((current) => [...current, group]);
         setHighlightedIndex(index);
         setHighlightedKey(null);
         inputRef.current?.focus();
@@ -384,9 +439,11 @@ export function ThreadSearchPaletteMode({
     searchable &&
     (!searchResultsAreCurrent ||
       threadSearch.isDebouncing ||
-      threadSearch.isLoading);
+      threadSearch.isLoading ||
+      related.status === "waiting" ||
+      related.status === "loading");
   let emptyMessage: string | null = null;
-  if (result.rows.length === 0) {
+  if (options.length === 0) {
     emptyMessage =
       isLoading || isRecentLoading
         ? result.isRecent
@@ -398,7 +455,7 @@ export function ThreadSearchPaletteMode({
             ? "Type at least 2 characters"
             : result.isRecent
               ? NO_THREADS_MESSAGE
-              : NO_MATCHING_THREADS_MESSAGE;
+              : (RELATED_NOTE[related.status] ?? NO_MATCHING_THREADS_MESSAGE);
   }
 
   return (
@@ -443,14 +500,19 @@ export function ThreadSearchPaletteMode({
       value={query}
     >
       {emptyMessage === null ? (
-        THREAD_LIFECYCLE_OPTIONS.map(({ value: lifecycle, label }) => {
-          if (!result.rows.some((row) => row.lifecycle === lifecycle)) {
+        PALETTE_THREAD_GROUPS.map(({ value: group, label }) => {
+          const note =
+            group === "related" ? RELATED_NOTE[related.status] : null;
+          if (
+            note === null &&
+            !options.some((option) => option.group === group)
+          ) {
             return null;
           }
-          const labelId = `${optionIdPrefix}-${lifecycle}-label`;
+          const labelId = `${optionIdPrefix}-${group}-label`;
           return (
             <div
-              key={lifecycle}
+              key={group}
               role="group"
               aria-labelledby={labelId}
               className="not-last:mb-2"
@@ -458,12 +520,20 @@ export function ThreadSearchPaletteMode({
               <div id={labelId} className={PALETTE_SECTION_LABEL_CLASS}>
                 {label}
               </div>
+              {note === null ? null : (
+                <p
+                  role="status"
+                  className="px-2 py-1.5 text-xs text-subtle-foreground"
+                >
+                  {note}
+                </p>
+              )}
               {options.map((option, index) =>
-                option.lifecycle !== lifecycle ? null : (
+                option.group !== group ? null : (
                   <div
                     key={
                       option.row === null
-                        ? `more:${lifecycle}`
+                        ? `more:${group}`
                         : `${option.row.id}:${option.row.primaryText}`
                     }
                     className={cn(
@@ -478,11 +548,7 @@ export function ThreadSearchPaletteMode({
                       role="option"
                       aria-selected={index === activeIndex}
                       aria-label={
-                        option.row !== null
-                          ? undefined
-                          : lifecycle === "archived"
-                            ? "Show more archived threads"
-                            : "Show more threads"
+                        option.row !== null ? undefined : SHOW_MORE_LABEL[group]
                       }
                       className={cn(
                         "flex min-w-0 flex-1 items-center rounded-md px-2 py-1.5",

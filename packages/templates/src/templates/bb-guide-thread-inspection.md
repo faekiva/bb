@@ -40,6 +40,8 @@ Listing:
 
   bb thread search <query> [--limit <1-50>]
                                              Search threads and messages
+    --semantic                             Find threads by meaning instead of by their words, closest first
+                                             (needs the Semantic search plugin; Pi threads only)
   bb thread history <id>                   List prompt history
 
   bb thread count                          Count threads without listing them

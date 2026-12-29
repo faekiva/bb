@@ -1,5 +1,6 @@
 import { holdMessagesUntil } from "./services/plugins/plugin-thread-writes.js";
 import { createPromptHistory } from "./services/prompt-history.js";
+import { createSemanticThreadSearch } from "./services/threads/semantic-thread-search.js";
 import { createStoredTimelines } from "./services/threads/stored-timelines.js";
 import { createDesktopAppUpdateService } from "./services/system/desktop-app-update.js";
 import { isSignInRequired } from "./services/access/require-sign-in.js";
@@ -298,6 +299,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
   const agentSkills = createAgentSkills(logger);
   const skillRegistry = createSkillRegistry();
   const promptHistory = createPromptHistory();
+  const semanticThreadSearch = createSemanticThreadSearch();
   holdMessagesUntil(db, promptHistory.ready());
   const storedTimelines = createStoredTimelines({
     config: runtimeConfig,
@@ -452,6 +454,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
       aiServices,
       skillRegistry,
       promptHistory,
+      semanticThreadSearch,
       storedTimelines,
       agentSkills,
       skillTreeRegistry,
@@ -635,6 +638,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
       agentSkills.pluginsStarted();
       skillRegistry.pluginsStarted();
       promptHistory.pluginsStarted();
+      semanticThreadSearch.pluginsStarted();
     } else {
       void startServerPlugins({
         dataDir: serverConfig.BB_DATA_DIR,
@@ -646,6 +650,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
         agentSkills.pluginsStarted();
         skillRegistry.pluginsStarted();
         promptHistory.pluginsStarted();
+        semanticThreadSearch.pluginsStarted();
         refreshAdvertisedRoutes();
         void serverMove.handlePluginsStarted();
       });
@@ -667,6 +672,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     agentSkills.pluginsStarted();
     skillRegistry.pluginsStarted();
     promptHistory.pluginsStarted();
+    semanticThreadSearch.pluginsStarted();
   }
 
   let shutdownPromise: Promise<void> | null = null;
