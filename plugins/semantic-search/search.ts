@@ -1,5 +1,4 @@
-import type { Client } from "@get-bb/plugin";
-import type { SemanticThreadSearch } from "@get-bb/plugin/experimental";
+import type { Client, SemanticThreadSearch } from "@get-bb/plugin";
 import { HttpError } from "@get-bb/plugin/server";
 import { z } from "zod";
 import { excerptOf } from "./excerpt.js";
