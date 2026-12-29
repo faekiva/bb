@@ -6,8 +6,7 @@ import {
   type ThreadProviderSessions,
 } from "@bb/db";
 import type { ThreadListEntry } from "@bb/domain";
-import type { Client } from "@get-bb/plugin";
-import type { SemanticThreadSearch as Contract } from "@get-bb/plugin/experimental";
+import type { Client, SemanticThreadSearch as Contract } from "@get-bb/plugin";
 import type { ThreadSearchResponse } from "@bb/server-contract";
 import {
   createServiceLink,
