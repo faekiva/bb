@@ -292,5 +292,9 @@
   "status-card": {
     "category": "thread-content",
     "screenshots": []
+  },
+  "semantic-search": {
+    "category": "thread-content",
+    "screenshots": []
   }
 }

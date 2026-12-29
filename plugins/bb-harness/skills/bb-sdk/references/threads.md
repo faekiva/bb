@@ -650,11 +650,14 @@ Returns: `{ ok: true; delivery: "sent"; turnRequestId: string; attempt: number; 
 
 ## threads.search
 
+Search threads and messages. `mode: "text"`, the default, finds threads that contain every word of `query`. `mode: "semantic"` finds threads whose conversation is close to `query` in meaning, closest first, each with a `similarity` from 0 to 1 and an `excerpt` in place of `matches`. It takes a few seconds, and fails with `not_configured` while no plugin provides it.
+
 `args`:
 
 ```ts
 {
   limitPerGroup?: string | number;
+  mode?: "semantic" | "text";
   query: string;
 }
 ```

@@ -52,6 +52,7 @@ interface SectionDeleteOptions extends JsonOptions {
 
 interface SearchOptions extends JsonOptions {
   limit?: string;
+  semantic?: boolean;
 }
 
 interface HistoryOptions extends JsonOptions {
@@ -261,11 +262,16 @@ export function registerOrganizationCommands(
       "--limit <count>",
       `Maximum results per group (1-${THREAD_SEARCH_LIMIT_PER_GROUP_MAX})`,
     )
+    .option(
+      "--semantic",
+      "Find threads by meaning instead of by their words, closest first",
+    )
     .option("--json", "Print machine-readable JSON output")
     .action(
       action(async (query: string, opts: SearchOptions) => {
         const result = await createCliBbSdk(getUrl()).threads.search({
           query,
+          ...(opts.semantic ? { mode: "semantic" as const } : {}),
           limitPerGroup: parsePositiveInteger(
             opts.limit,
             "--limit",

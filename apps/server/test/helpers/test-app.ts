@@ -1,4 +1,5 @@
 import { createPromptHistory } from "../../src/services/prompt-history.js";
+import { createSemanticThreadSearch } from "../../src/services/threads/semantic-thread-search.js";
 import { createStoredTimelines } from "../../src/services/threads/stored-timelines.js";
 import { createTestPromptHistory } from "./prompt-history.js";
 import { installDefaultEnvironmentProviders } from "./environment-provider.js";
@@ -435,6 +436,7 @@ export async function createTestAppHarness(
     promptHistory: rememberPrompts
       ? createTestPromptHistory(db)
       : createPromptHistory(),
+    semanticThreadSearch: createSemanticThreadSearch(),
     storedTimelines: createStoredTimelines({
       config,
       db,

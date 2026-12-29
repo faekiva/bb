@@ -6610,6 +6610,28 @@ plugin answers it; with that plugin off, the call fails with `not_configured`.
 
 Before stabilization, audit whether `limit` should be a number only, whether the cursor format needs versioning, whether project or thread filters belong on this call rather than on `projects.promptHistory` and `threads.promptHistory`, and whether skipped rows should fill the page.
 
+## Finding threads by meaning (`SemanticThreadSearch`)
+
+A core service in `@get-bb/plugin/experimental` that a plugin provides and bb
+calls: `search({ query, limit, threads }, { signal? })` answers
+`{ threadId, similarity, excerpt }[]`, closest first. `threads` lists every
+thread bb allows in the results, with the provider's own session ids, because a
+plugin cannot otherwise tell which session belongs to which thread. bb drops an
+answer for any other thread. The bundled Semantic search plugin provides it.
+
+Core callers: `GET /threads/search?mode=semantic`, which backs the command
+palette's **Related** group, `bb thread search --semantic` and
+`bb.sdk.threads.search({ mode: "semantic" })`. The bundled Thread graph plugin
+uses the SDK call. Without a provider the call fails with `not_configured`.
+Semantic results carry `similarity` and `excerpt`, both absent from text
+results, and their `matches` is empty because the service does not know bb's
+message numbers.
+
+Before stabilization, audit whether sending every thread's session ids on each
+search holds up with many threads, whether `similarity` means the same with
+another provider's vectors, whether matches should point at a message, and
+whether `mode` belongs on `threads.search` or on a call of its own.
+
 ## `ThreadChatMessageReference.experimental_messageSeq`
 
 The message reference handed to `messageAction` runs, `ThreadChat` consumer
