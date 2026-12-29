@@ -7,10 +7,13 @@ import {
   openCount,
   plural,
   RELATION,
+  relatedBranches,
+  type GraphBranch,
   type GraphLink,
   type GraphThread,
+  type RelatedBranch,
 } from "./graph.js";
-import type { GraphSnapshot } from "./rpc.js";
+import type { GraphSnapshot, RelatedThreads } from "./rpc.js";
 
 const JSON_OPTION = {
   type: "boolean",
@@ -55,7 +58,41 @@ function threadLine(thread: GraphThread, links: readonly GraphLink[]): string {
   return `${thread.id}  created ${minute(thread.createdAt)}  ${lastActive(thread)}  ${state}  ${thread.title}${suffix}`;
 }
 
-export function createThreadGraphCli(load: () => Promise<GraphSnapshot>) {
+function branchLine({ branch, matches }: RelatedBranch): string {
+  const closest = matches[0];
+  const suffix =
+    closest === undefined
+      ? ""
+      : `  (closest: ${closest.threadId} ${closest.title})`;
+  return `${branch.id}  ${plural(branch.threads.length, "thread")}, ${openCount(branch)} open  ${lastActive(branch.freshest)}  ${branch.title}${suffix}`;
+}
+
+export function createThreadGraphCli({
+  load,
+  related,
+}: {
+  load: () => Promise<GraphSnapshot>;
+  related: (text: string) => Promise<RelatedThreads>;
+}) {
+  async function closestTo(
+    text: string,
+    branches: readonly GraphBranch[],
+  ): Promise<RelatedBranch[]> {
+    if (text.replace(/\s/g, "").length < 2) {
+      throw new PluginCliError("--about needs at least 2 characters", {
+        code: "invalid_about",
+      });
+    }
+    const answer = await related(text);
+    if (answer.status === "off") {
+      throw new PluginCliError("Semantic search is off", {
+        code: "semantic_search_off",
+        hint: "Turn on the Semantic search plugin, or use --text to match titles.",
+      });
+    }
+    return relatedBranches(branches, answer.threads);
+  }
+
   return defineCli({
     name: "thread-graph",
     summary: "List conversations grouped into branches of linked threads",
@@ -65,6 +102,11 @@ export function createThreadGraphCli(load: () => Promise<GraphSnapshot>) {
       list: cliCommand({
         summary: "List branches, the most recently active first",
         options: {
+          about: {
+            type: "string",
+            description:
+              "Only branches with a conversation close to this in meaning, closest first",
+          },
           text: {
             type: "string",
             description: "Only branches with this text in a thread title",
@@ -98,19 +140,24 @@ export function createThreadGraphCli(load: () => Promise<GraphSnapshot>) {
               includeUnlinked: false,
             },
           );
-          const shown = branches.slice(0, options.limit);
+          const found =
+            options.about === undefined
+              ? branches.map((branch) => ({ branch, matches: [] }))
+              : await closestTo(options.about, branches);
+          const shown = found.slice(0, options.limit);
           if (options.json) {
             return {
               exitCode: 0,
               stdout: JSON.stringify({
-                total: branches.length,
-                branches: shown.map((branch) => ({
+                total: found.length,
+                branches: shown.map(({ branch, matches }) => ({
                   id: branch.id,
                   title: branch.title,
                   threadCount: branch.threads.length,
                   openCount: openCount(branch),
                   newestThread: branch.threads[0],
                   freshestThread: branch.freshest,
+                  ...(options.about === undefined ? {} : { matches }),
                 })),
               }),
             };
@@ -121,11 +168,8 @@ export function createThreadGraphCli(load: () => Promise<GraphSnapshot>) {
           return {
             exitCode: 0,
             stdout: [
-              ...shown.map(
-                (branch) =>
-                  `${branch.id}  ${plural(branch.threads.length, "thread")}, ${openCount(branch)} open  ${lastActive(branch.freshest)}  ${branch.title}`,
-              ),
-              ...more(branches.length, shown.length),
+              ...shown.map(branchLine),
+              ...more(found.length, shown.length),
             ].join("\n"),
           };
         },

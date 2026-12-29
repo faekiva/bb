@@ -445,6 +445,34 @@ export interface PromptHistory {
     options?: { readonly limit?: number },
   ): Promise<Recalled>;
 }
+/** Finds threads by meaning, for bb's thread search. */
+export interface SemanticThreadSearch {
+  /**
+   * The threads whose conversation is closest in meaning to `query`, closest
+   * first. bb decides which threads may be found: answer only with ids from
+   * `threads`. A failure rejects.
+   */
+  search(
+    input: {
+      readonly query: string;
+      readonly limit: number;
+      readonly threads: readonly {
+        readonly threadId: string;
+        /** The provider's own ids for this thread's sessions, such as the name of a Pi session file. */
+        readonly providerThreadIds: readonly string[];
+      }[];
+    },
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<
+    readonly {
+      readonly threadId: string;
+      /** From 0 to 1, higher is closer. */
+      readonly similarity: number;
+      /** A line or two of the conversation that shows why the thread was found. */
+      readonly excerpt: string;
+    }[]
+  >;
+}
 export type DesktopBrowsers = PluginBbSdk["experimental_desktopBrowsers"];
 type AccessApi = PluginBbSdk["experimental_access"];
 /** Who may reach this bb: sign-in, paired devices and their credentials. */

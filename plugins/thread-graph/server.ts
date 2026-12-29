@@ -13,6 +13,7 @@ import {
   linksFromThread,
   type ThreadEntry,
 } from "./src/links.js";
+import { findRelatedThreads } from "./src/related.js";
 import {
   GRAPH_CHANNEL,
   threadGraphRpcContract,
@@ -113,6 +114,9 @@ export default function threadGraphPlugin(bb: BbPluginApi): void {
     return lastSnapshot;
   });
 
+  const related = (text: string) =>
+    findRelatedThreads((args) => bb.sdk.threads.search(args), text, signal);
+
   let signalTimer: ReturnType<typeof setTimeout> | null = null;
   for (const name of THREAD_EVENTS) {
     bb.events.on(name, () => {
@@ -132,11 +136,15 @@ export default function threadGraphPlugin(bb: BbPluginApi): void {
       const branch = onlyBranch(lastSnapshot, threadId);
       return branch.threads.length === 0 ? null : branch;
     },
+    related: ({ text }) => related(text),
   });
   bb.cli.register(
-    createThreadGraphCli(async () => {
-      await promptLinks.whenHistoryRead();
-      return graph.load();
+    createThreadGraphCli({
+      load: async () => {
+        await promptLinks.whenHistoryRead();
+        return graph.load();
+      },
+      related,
     }),
   );
 

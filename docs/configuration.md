@@ -1596,9 +1596,28 @@ was last active, and the most recently active branch comes first.
 **Show in graph** in the thread menu opens one
 thread's branch, and the **Graph** tab in a thread's side panel shows the current
 thread's branch. Right-click a thread or a branch heading for actions such as
-archive, restore and continue in a new thread. `bb thread-graph list` (`--text`, `--project`, `--open`,
+archive, restore and continue in a new thread. Its search field shows branches
+whose thread titles match, then, under **Related**, branches with a conversation
+that is close in meaning (see [Semantic Search](#semantic-search)).
+`bb thread-graph list` (`--about`, `--text`, `--project`, `--open`,
 `--limit`, `--json`) and `bb thread-graph show <thread-id>` (`--limit`,
 `--json`) print the same branches. See the `thread-graph` skill.
+
+### Semantic Search
+
+The builtin Semantic Search plugin finds threads by what they were about, not
+only by the words in them. Results show under **Related** in the command
+palette's thread search and in Thread Graph, below the matches bb finds by
+itself. `bb thread search <query> --semantic`, `bb thread-graph list --about
+<text>` and the SDK's `threads.search({ query, mode: "semantic" })` give the
+same results.
+
+Its one setting, `memoryUrl` (default `https://memory.kiva.lgbt`), is the memory
+service that keeps vectors of your Pi sessions. bb sends it your search text and
+the names of your threads' session files. Only Pi threads can be found, and a
+thread's latest messages only after the next Pi session starts on its machine.
+With the plugin off, bb leaves out **Related**, and the CLI and SDK calls fail
+with `not_configured`.
 
 ### Status Card
 

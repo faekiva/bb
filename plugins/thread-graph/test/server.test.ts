@@ -1,3 +1,4 @@
+import { experimental_BbHttpError as BbHttpError } from "@get-bb/plugin-sdk";
 import {
   createFakePluginHost,
   makeThreadResponse,
@@ -82,7 +83,28 @@ type Harness = ReturnType<typeof createFakePluginHost>["harness"];
 
 const hosts: { dispose(): Promise<void> }[] = [];
 
-function setup(threads: Thread[], prompts: Prompt[] = []) {
+function setup(
+  threads: Thread[],
+  prompts: Prompt[] = [],
+  similarities: Record<string, number> | Error = {},
+) {
+  const searchThreads = vi.fn(async (_args: { query: string }) => {
+    if (similarities instanceof Error) throw similarities;
+    const group = (archived: boolean) => {
+      const results = threads
+        .filter(
+          ({ id, archivedAt }) =>
+            id in similarities && (archivedAt !== null) === archived,
+        )
+        .map((thread) => ({
+          thread,
+          similarity: similarities[thread.id],
+          matches: [],
+        }));
+      return { total: results.length, totalCapped: false, results };
+    };
+    return { active: group(false), archived: group(true) };
+  });
   const listThreads = vi.fn(async (args: ListArgs = {}) => {
     const offset = args.offset ?? 0;
     return threads.slice(offset, offset + Number(args.limit ?? "100"));
@@ -99,7 +121,7 @@ function setup(threads: Thread[], prompts: Prompt[] = []) {
   const fake = createFakePluginHost({
     pluginId: "thread-graph",
     sdk: {
-      threads: { list: listThreads },
+      threads: { list: listThreads, search: searchThreads },
       projects: {
         list: async () => [
           { id: "proj_a", name: "Alpha" },
@@ -111,7 +133,7 @@ function setup(threads: Thread[], prompts: Prompt[] = []) {
   });
   plugin(fake.bb);
   hosts.push(fake.harness);
-  return { ...drive(fake.harness), listThreads, listPrompts };
+  return { ...drive(fake.harness), listThreads, listPrompts, searchThreads };
 }
 
 function drive(harness: Harness) {
@@ -428,6 +450,47 @@ describe("graph rpc", () => {
   });
 });
 
+const SEARCH_OFF = new BbHttpError({
+  body: {},
+  code: "not_configured",
+  message: "Semantic search is off.",
+  status: 501,
+});
+
+describe("related rpc", () => {
+  it("answers active and archived threads close to the text", async () => {
+    const { behavior, searchThreads } = setup(FAMILY, [], {
+      thr_b: 0.7,
+      thr_c: 0.8,
+    });
+
+    const answer = await behavior.callRpc("related", { text: " alerts " });
+
+    expect(answer).toEqual({
+      status: "found",
+      threads: [
+        { threadId: "thr_b", similarity: 0.7 },
+        { threadId: "thr_c", similarity: 0.8 },
+      ],
+    });
+    expect(searchThreads).toHaveBeenCalledWith(
+      expect.objectContaining({ query: "alerts", mode: "semantic" }),
+    );
+  });
+
+  it("tells a search that is turned off from one that failed", async () => {
+    const off = setup(FAMILY, [], SEARCH_OFF);
+    const failing = setup(FAMILY, [], new Error("memory is down"));
+
+    expect(await off.behavior.callRpc("related", { text: "alerts" })).toEqual({
+      status: "off",
+    });
+    await expect(
+      failing.behavior.callRpc("related", { text: "alerts" }),
+    ).rejects.toThrow("memory is down");
+  });
+});
+
 describe("graph signal", () => {
   it("publishes once for a burst of thread events", async () => {
     vi.useFakeTimers();
@@ -520,6 +583,57 @@ describe("bb thread-graph", () => {
     expect(byText.stdout).toContain("No linked threads found.");
     expect(unknown.exitCode).not.toBe(0);
     expect(unknown.stderr).toContain("No project gamma");
+  });
+
+  it("lists branches about a subject, closest first, within the other filters", async () => {
+    const { behavior } = setup(
+      [
+        ...FAMILY,
+        threadAt("thr_g", 7, { parentThreadId: "thr_f" }),
+        threadAt("thr_h", 8),
+      ],
+      [],
+      { thr_b: 0.7, thr_c: 0.75, thr_g: 0.9, thr_h: 0.95 },
+    );
+
+    const text = await behavior.runCli(["list", "--about", "alerts"]);
+    const json = await behavior.runCli([
+      "list",
+      "--about",
+      "alerts",
+      "--project",
+      "beta",
+      "--json",
+    ]);
+
+    expect(text.stdout.trim().split("\n")).toEqual([
+      expect.stringMatching(/^thr_f .*\(closest: thr_g Title thr_g\)$/),
+      expect.stringMatching(/^thr_a .*\(closest: thr_c /),
+    ]);
+    expect(JSON.parse(json.stdout)).toMatchObject({
+      total: 1,
+      branches: [
+        {
+          id: "thr_a",
+          matches: [
+            { threadId: "thr_c", similarity: 0.75 },
+            { threadId: "thr_b", similarity: 0.7, title: "Title thr_b" },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("says how to go on when it cannot search by meaning", async () => {
+    const off = setup(FAMILY, [], SEARCH_OFF);
+
+    const about = await off.behavior.runCli(["list", "--about", "alerts"]);
+    const short = await off.behavior.runCli(["list", "--about", " a "]);
+
+    expect(about.exitCode).not.toBe(0);
+    expect(about.stderr).toContain("Turn on the Semantic search plugin");
+    expect(short.exitCode).not.toBe(0);
+    expect(short.stderr).toContain("at least 2 characters");
   });
 
   it("shows the branch of a thread with its relations", async () => {
