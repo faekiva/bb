@@ -1,4 +1,4 @@
-import { SemanticThreadSearch } from "@get-bb/plugin/experimental";
+import { SemanticThreadSearch } from "@get-bb/plugin";
 import { definePlugin } from "@get-bb/plugin/server";
 import { createSemanticSearch } from "./search.js";
 
