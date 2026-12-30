@@ -27,14 +27,16 @@ const threads = [
 ];
 
 describe("semantic search over the memory service", () => {
-  it("asks only for the given threads and answers once per thread, closest first", async () => {
+  it("asks the memory service to rerank and maps rerank scores to threads", async () => {
     const { fetch, service } = searchWith(() =>
       Response.json({
+        reranked: true,
+        rerank_model: "openrouter-systemone/typesafe/jev-1.14",
         results: [
-          chunk("pi_2", 0.75, "User: the closest"),
-          chunk("pi_1", 0.74),
-          chunk("pi_3", 0.7),
-          chunk("pi_4", 0.64),
+          { ...chunk("pi_2", 0.75, "User: the closest"), rerank_score: 0.95 },
+          { ...chunk("pi_1", 0.74, "User: same thread"), rerank_score: 0.8 },
+          { ...chunk("pi_3", 0.7, "User: shared"), rerank_score: 0.8 },
+          { ...chunk("pi_4", 0.64, "User: unrelated"), rerank_score: 0.1 },
         ],
       }),
     );
@@ -48,9 +50,10 @@ describe("semantic search over the memory service", () => {
     expect(
       found.map(({ threadId, similarity }) => [threadId, similarity]),
     ).toEqual([
-      ["thr_a", 0.75],
-      ["thr_b", 0.7],
-      ["thr_fork", 0.7],
+      ["thr_a", 0.95],
+      ["thr_b", 0.8],
+      ["thr_fork", 0.8],
+      ["thr_c", 0.1],
     ]);
     expect(found[0]?.excerpt).toBe("the closest");
     const [url, init] = fetch.mock.calls[0]!;
@@ -58,6 +61,8 @@ describe("semantic search over the memory service", () => {
     expect(JSON.parse(String(init?.body))).toMatchObject({
       query: "closest",
       mode: "semantic",
+      limit: 100,
+      rerank: { limit: 100, per_session: true },
       filters: {
         session_file_names: [
           "pi_1.jsonl",
@@ -69,13 +74,48 @@ describe("semantic search over the memory service", () => {
     });
   });
 
-  it("answers with no more threads than asked", async () => {
+  it("uses cosine similarity when the service did not rerank", async () => {
     const { service } = searchWith(() =>
-      Response.json({ results: [chunk("pi_3", 0.7), chunk("pi_1", 0.7)] }),
+      Response.json({
+        reranked: false,
+        results: [
+          chunk("pi_2", 0.75, "User: the closest"),
+          chunk("pi_3", 0.7, "User: shared"),
+        ],
+      }),
     );
+
+    const found = await service.search({ query: "q", limit: 10, threads });
+
     expect(
-      await service.search({ query: "q", limit: 1, threads }),
-    ).toHaveLength(1);
+      found.map(({ threadId, similarity }) => [threadId, similarity]),
+    ).toEqual([
+      ["thr_a", 0.75],
+      ["thr_b", 0.7],
+      ["thr_fork", 0.7],
+    ]);
+  });
+
+  it("keeps the best-scoring session for a thread and honors the caller's limit", async () => {
+    const { service } = searchWith(() =>
+      Response.json({
+        reranked: true,
+        results: [
+          { ...chunk("pi_1", 0.9, "User: first"), rerank_score: 0.4 },
+          { ...chunk("pi_2", 0.8, "User: second"), rerank_score: 0.9 },
+          { ...chunk("pi_3", 0.7, "User: third"), rerank_score: 0.7 },
+        ],
+      }),
+    );
+
+    const found = await service.search({ query: "q", limit: 2, threads });
+
+    expect(
+      found.map(({ threadId, similarity }) => [threadId, similarity]),
+    ).toEqual([
+      ["thr_a", 0.9],
+      ["thr_b", 0.7],
+    ]);
   });
 
   it("does not call the service when there is nothing to search", async () => {

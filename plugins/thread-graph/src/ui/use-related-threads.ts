@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { RelatedThread } from "../graph.js";
 import { threadGraphRpcContract } from "../rpc.js";
 
-const SETTLE_MS = 400;
+const SETTLE_MS = 600;
 const LEAST_CHARACTERS = 2;
 const NONE: readonly RelatedThread[] = [];
 

@@ -1787,7 +1787,7 @@ describe("CommandPalette", () => {
         .getAllByRole("option")
         .map((option) => option.textContent);
 
-    it("when threads match, then Related lists the others below them, closest first, with an excerpt", async () => {
+    it("when threads match, then Related lists the others above them, closest first, with an excerpt", async () => {
       const shown = makeThread("shown", { title: "Fix alerts" });
       modeState.activeRecents = [shown];
       modeState.related = related([
@@ -1801,14 +1801,18 @@ describe("CommandPalette", () => {
       ]);
       const input = await search("alerts");
 
-      expect(optionTitles()[0]).toContain("Fix alerts");
+      const relatedGroup = screen.getByRole("group", { name: "Related" });
+      const activeGroup = screen.getByRole("group", { name: "Active" });
+      expect(
+        relatedGroup.compareDocumentPosition(activeGroup) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
       expect(relatedTitles()).toEqual([
         expect.stringMatching(/Title near.*Excerpt near/),
         expect.stringMatching(/Title middle.*Excerpt middle/),
         expect.stringMatching(/Title far.*Excerpt far/),
       ]);
 
-      fireEvent.keyDown(input, { key: "ArrowDown" });
       fireEvent.keyDown(input, { key: "Enter" });
       await waitFor(() => expect(routeNavigateMock).toHaveBeenCalledOnce());
       expect(routeNavigateMock.mock.calls[0][0]).toContain("near");
@@ -1840,13 +1844,18 @@ describe("CommandPalette", () => {
       expect(relatedTitles()).toHaveLength(8);
     });
 
-    it("when the search is running or failed, then a note says so below the matches", async () => {
+    it("when the search is running or failed, then a note says so above the matches", async () => {
       modeState.activeRecents = [makeThread("shown", { title: "Fix alerts" })];
       modeState.related = { data: undefined, status: "loading" };
       const input = await search("alerts");
       expect(screen.getByRole("status").textContent).toBe(
         "Finding related threads…",
       );
+      expect(
+        screen
+          .getByRole("group", { name: "Related" })
+          .querySelector('[data-motion="spin"]'),
+      ).toBeTruthy();
       expect(optionTitles()).toHaveLength(1);
 
       modeState.related = { data: undefined, status: "failed" };
@@ -1858,10 +1867,12 @@ describe("CommandPalette", () => {
       expect(screen.getByText("Couldn’t find related threads")).toBeTruthy();
     });
 
-    it("when nothing matches by text yet, then the palette keeps searching until the related search ends", async () => {
+    it("when nothing matches by text yet, then the palette shows the related search until it ends", async () => {
       modeState.related = { data: undefined, status: "waiting" };
       const input = await search("alerts");
-      expect(screen.getByText("Searching threads")).toBeTruthy();
+      expect(screen.getByRole("status").textContent).toBe(
+        "Finding related threads…",
+      );
 
       modeState.related = { data: undefined, status: "idle" };
       fireEvent.change(input, { target: { value: "alert" } });
