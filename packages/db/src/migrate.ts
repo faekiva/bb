@@ -1300,7 +1300,7 @@ function stageExistingProjectWorkspaceEnvColumn(
   }
   const migration = requireExpectedAppliedMigration(
     readExpectedAppliedMigrations(migrationsFolder),
-    "0185_project_workspace_env",
+    "0188_project_workspace_env",
   );
   if (readAppliedMigrationCreatedAts(db).has(migration.createdAt)) {
     return false;
