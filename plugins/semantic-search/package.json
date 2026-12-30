@@ -6,7 +6,7 @@
   "description": "Finds threads by meaning, using the vectors your memory service keeps of Pi sessions.",
   "engines": {
     "bb": ">=0.0",
-    "bbPluginSdk": ">=0.6.340"
+    "bbPluginSdk": ">=0.6.354"
   },
   "bb": {
     "name": "Semantic search",
