@@ -5,20 +5,28 @@ import { excerptOf } from "./excerpt.js";
 
 type Service = Client<typeof SemanticThreadSearch>;
 
-const CHUNK_LIMIT = 100;
-const LEAST_SIMILARITY = 0.6;
-const LARGEST_GAP_TO_BEST = 0.1;
+const SEARCH_LIMIT = 100;
 const TIMEOUT_MS = 30_000;
 
 const answerSchema = z.object({
   results: z.array(
     z.object({
       text: z.string(),
-      similarity: z.number(),
+      similarity: z.number().optional(),
+      rerank_score: z.number().optional(),
       metadata: z.object({ session_file: z.string() }),
     }),
   ),
+  reranked: z.boolean().optional(),
 });
+
+type Chunk = z.infer<typeof answerSchema>["results"][number];
+
+interface Candidate {
+  threadId: string;
+  similarity: number;
+  excerpt: string;
+}
 
 function unavailable(message: string): HttpError {
   return new HttpError({
@@ -27,6 +35,30 @@ function unavailable(message: string): HttpError {
     message,
     body: { code: "semantic_search_unavailable", message },
   });
+}
+
+function candidatesFrom(
+  chunks: readonly Chunk[],
+  threadIdsByFile: ReadonlyMap<string, readonly string[]>,
+  query: string,
+): Candidate[] {
+  const found = new Map<string, Candidate>();
+  for (const { text, similarity, rerank_score, metadata } of chunks) {
+    const score = rerank_score ?? similarity ?? 0;
+    const file = metadata.session_file.split("/").at(-1) ?? "";
+    for (const threadId of threadIdsByFile.get(file) ?? []) {
+      const existing = found.get(threadId);
+      if (existing !== undefined && existing.similarity >= score) continue;
+      found.set(threadId, {
+        threadId,
+        similarity: score,
+        excerpt: excerptOf(text, query),
+      });
+    }
+  }
+  return [...found.values()].sort(
+    (left, right) => right.similarity - left.similarity,
+  );
 }
 
 export function createSemanticSearch({
@@ -54,8 +86,8 @@ export function createSemanticSearch({
           query,
           source_kinds: ["pi_session"],
           mode: "semantic",
-          limit: CHUNK_LIMIT,
-          min_similarity: LEAST_SIMILARITY,
+          limit: SEARCH_LIMIT,
+          rerank: { limit: SEARCH_LIMIT, per_session: true },
           filters: { session_file_names: fileNames },
         }),
         signal: AbortSignal.any([
@@ -96,25 +128,7 @@ export function createSemanticSearch({
         [...threadIdsByFile.keys()],
         options?.signal,
       );
-      const best = chunks[0]?.similarity ?? 0;
-      const found = new Map<
-        string,
-        { threadId: string; similarity: number; excerpt: string }
-      >();
-      for (const { text, similarity, metadata } of chunks) {
-        if (found.size >= limit) break;
-        if (similarity < best - LARGEST_GAP_TO_BEST) break;
-        const file = metadata.session_file.split("/").at(-1) ?? "";
-        for (const threadId of threadIdsByFile.get(file) ?? []) {
-          if (found.has(threadId) || found.size >= limit) continue;
-          found.set(threadId, {
-            threadId,
-            similarity,
-            excerpt: excerptOf(text, query),
-          });
-        }
-      }
-      return [...found.values()];
+      return candidatesFrom(chunks, threadIdsByFile, query).slice(0, limit);
     },
   };
 }
