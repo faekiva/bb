@@ -17,7 +17,8 @@ three things, by where the band sits in the ladder:
 
 - the first band asks the agent to keep a handoff in mind;
 - a middle band asks it to write the handoff down — goal, plan, decisions, and
-  the exact next step — as the first message of the continuing thread;
+  the exact next step — in one place only: either as the first message of the
+  continuing thread, or in a notes file the prompt points to, not both;
 - the last band asks it to hand off now instead of starting anything new.
 
 A one-band ladder always asks for the handoff. A two-band ladder gets the
@@ -30,7 +31,8 @@ carries the command for the thread it was sent to, in the shape bb's own guide
 documents:
 
 ```bash
-bb thread spawn --provider <id> --environment <env> \
+bb thread spawn --provider <id> --model <model> \
+  --reasoning-level <level> --environment <env> \
   [--parent-thread <parent>] [--section <section>] \
   --prompt "Continue from @thread:<this-thread> ..."
 ```
@@ -40,13 +42,17 @@ bb thread spawn --provider <id> --environment <env> \
 - `--parent-thread` copies this thread's parent, so a handoff of a child stays
   a sibling and a handoff of a root thread stays a root thread. The command in
   the reminder omits the flag for a root thread.
-- `--provider` keeps the same agent kind; add `--model`, `--parent-notifications`
-  and `--section` from `bb thread show --self --json` to match this thread
-  exactly. The app's **Hand off to new thread** control in the follow-up model
-  picker does the same thing for a user.
-- The prompt carries the notes and the `@thread:` reference, so the new thread
-  can open this one (`bb thread log <id>`) for anything the notes left out.
-  `@thread:` is a label and a link, not a copy of the transcript.
+- `--provider`, `--model`, and `--reasoning-level` keep the same agent and
+  execution settings. The reminder fills them from the thread's resolved
+  execution options; if bb cannot resolve them, it omits the model flags and
+  the spawn falls back to the project defaults. Add `--parent-notifications`
+  from `bb thread show --self --json` when it matters. The app's **Hand off to
+  new thread** control in the follow-up model picker does the same thing for a
+  user.
+- The prompt carries the notes or a short pointer to the notes file, plus the
+  `@thread:` reference, so the new thread can open this one (`bb thread log
+  <id>`) for anything the notes left out. `@thread:` is a label and a link,
+  not a copy of the transcript.
 
 To stay in this thread with a smaller window instead, run `bb thread compact
 --self` once the thread is idle (the same structured `/compact` turn the
@@ -65,6 +71,8 @@ off: each compaction loses detail and pays for the summary.
 - A running thread is steered into (it never waits for the turn to end). An
   idle, visible thread is woken with a turn, unless the user already has a
   message queued for it. A hidden (background) thread is only ever steered.
+- Checks for one thread are serialized, so an event and an idle transition
+  arriving together cannot send the same band twice.
 - Threads whose provider reports no context usage are left alone, as are
   archived and deleted threads.
 
