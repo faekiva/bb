@@ -7,6 +7,7 @@ import {
   DEFAULT_BAND_LADDER,
   parseBandLadder,
 } from "./src/policy.js";
+import { KeyedSerialExecutor } from "./src/serialize.js";
 import { clearNudgeRecord } from "./src/state.js";
 
 export const SAMPLE_INTERVAL_MS = 30_000;
@@ -44,26 +45,28 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
   });
 
   const lastSampleAt = new Map<string, number>();
+  const reminders = new KeyedSerialExecutor();
 
-  const check = async (
+  const check = (
     thread: Parameters<typeof considerThread>[0]["thread"],
     allowStartingTurn: boolean,
-  ): Promise<void> => {
-    if (!enabled) return;
-    try {
-      await considerThread({
-        bb,
-        thread,
-        bands,
-        allowStartingTurn,
-        nowMs: Date.now(),
-      });
-    } catch (error) {
-      bb.log.warn(
-        `Context reminder check failed for ${thread.id}: ${String(error)}`,
-      );
-    }
-  };
+  ): Promise<void> =>
+    reminders.run(thread.id, async () => {
+      if (!enabled) return;
+      try {
+        await considerThread({
+          bb,
+          thread,
+          bands,
+          allowStartingTurn,
+          nowMs: Date.now(),
+        });
+      } catch (error) {
+        bb.log.warn(
+          `Context reminder check failed for ${thread.id}: ${String(error)}`,
+        );
+      }
+    });
 
   bb.events.on("experimental_thread.events", ({ thread }) => {
     const now = Date.now();
@@ -88,5 +91,9 @@ export default async function plugin(bb: BbPluginApi): Promise<void> {
     await clearNudgeRecord(bb.storage.kv, thread.id);
   });
 
-  registerContextNudgeCli(bb, () => bands);
+  registerContextNudgeCli(
+    bb,
+    () => bands,
+    (threadId, task) => reminders.run(threadId, task),
+  );
 }

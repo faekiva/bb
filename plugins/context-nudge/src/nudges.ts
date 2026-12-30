@@ -23,7 +23,12 @@ export interface ConsiderThreadArgs {
 }
 
 export type ConsiderOutcome =
-  | { kind: "nudged"; band: number | null; percentUsed: number; rung: NudgeRung }
+  | {
+      kind: "nudged";
+      band: number | null;
+      percentUsed: number;
+      rung: NudgeRung;
+    }
   | {
       kind: "skipped";
       reason:
@@ -104,7 +109,7 @@ export async function considerThread(
       windowTokens: usage.modelContextWindow,
       estimated: usage.estimated,
       rung: plan.rung,
-      command: handoffCommand(thread),
+      command: await handoffCommandForThread(bb, thread),
     }),
   });
   if (!sent) return { kind: "skipped", reason: "delivery-failed" };
@@ -145,7 +150,7 @@ export async function deliverReminderNow(args: {
       windowTokens: usage.modelContextWindow,
       estimated: usage.estimated,
       rung,
-      command: handoffCommand(thread),
+      command: await handoffCommandForThread(bb, thread),
     }),
   });
   if (!sent) return { kind: "skipped", reason: "delivery-failed" };
@@ -171,6 +176,23 @@ export async function readUsage(
 ): Promise<ThreadContextUsage | null> {
   const result = await bb.sdk.threads.context({ threadId: thread.id });
   return result.usage;
+}
+
+export async function handoffCommandForThread(
+  bb: BbPluginApi,
+  thread: PluginThread,
+): Promise<string> {
+  try {
+    const execution = await bb.sdk.threads.defaultExecutionOptions({
+      threadId: thread.id,
+    });
+    return handoffCommand(thread, execution);
+  } catch (error) {
+    bb.log.warn(
+      `Could not resolve execution options for ${thread.id}: ${String(error)}`,
+    );
+    return handoffCommand(thread);
+  }
 }
 
 async function sendReminder(

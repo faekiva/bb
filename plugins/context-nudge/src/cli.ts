@@ -6,8 +6,12 @@ import {
   type PluginCliContext,
   type PluginCliResult,
 } from "@get-bb/plugin-sdk";
-import { deliverReminderNow, readUsage } from "./nudges.js";
-import { handoffCommand, planNudge, usagePercent } from "./policy.js";
+import {
+  deliverReminderNow,
+  handoffCommandForThread,
+  readUsage,
+} from "./nudges.js";
+import { planNudge, usagePercent } from "./policy.js";
 import { readNudgeRecord } from "./state.js";
 
 const JSON_OPTION = {
@@ -39,9 +43,15 @@ function requiredThreadId(
   return threadId;
 }
 
+export type RunExclusive = <T>(
+  threadId: string,
+  task: () => Promise<T>,
+) => Promise<T>;
+
 export function registerContextNudgeCli(
   bb: BbPluginApi,
   bands: () => readonly number[],
+  runExclusive: RunExclusive,
 ): void {
   bb.cli.register(
     defineCli({
@@ -86,7 +96,7 @@ export function registerContextNudgeCli(
                     sentBands: record?.sentBands ?? [],
                     lastPercentUsed: record?.lastPercentUsed ?? null,
                     lastNudgeAt: record?.lastNudgeAt ?? null,
-                    handoffCommand: handoffCommand(thread),
+                    handoffCommand: await handoffCommandForThread(bb, thread),
                     due:
                       plan === null
                         ? null
@@ -109,7 +119,7 @@ export function registerContextNudgeCli(
               );
             }
             lines.push(`Ladder: ${formatBands(bands())}`);
-            lines.push(`Handoff: ${handoffCommand(thread)}`);
+            lines.push(`Handoff: ${await handoffCommandForThread(bb, thread)}`);
             lines.push(
               record === null || record.sentBands.length === 0
                 ? "Reminders sent: none"
@@ -136,12 +146,14 @@ export function registerContextNudgeCli(
               "send",
             );
             const thread = await bb.sdk.threads.get({ threadId });
-            const outcome = await deliverReminderNow({
-              bb,
-              thread,
-              bands: bands(),
-              nowMs: Date.now(),
-            });
+            const outcome = await runExclusive(threadId, () =>
+              deliverReminderNow({
+                bb,
+                thread,
+                bands: bands(),
+                nowMs: Date.now(),
+              }),
+            );
             if (input.options.json) {
               return {
                 exitCode: 0,

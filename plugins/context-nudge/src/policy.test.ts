@@ -42,7 +42,9 @@ describe("context usage", () => {
     expect(usagePercent(null)).toBeNull();
     expect(usagePercent(undefined)).toBeNull();
     expect(usagePercent({ usedTokens: 5, modelContextWindow: 0 })).toBeNull();
-    expect(usagePercent({ usedTokens: -1, modelContextWindow: 1_000 })).toBeNull();
+    expect(
+      usagePercent({ usedTokens: -1, modelContextWindow: 1_000 }),
+    ).toBeNull();
   });
 });
 
@@ -109,29 +111,38 @@ describe("ladder reset", () => {
 describe("handoff command", () => {
   it("starts a thread on the same workspace, provider, and place in the tree", () => {
     expect(
-      handoffCommand({
-        id: "thr_self",
-        providerId: "pi",
-        environmentId: "env_work",
-        parentThreadId: "thr_parent",
-        sectionId: "sec_a",
-      }),
+      handoffCommand(
+        {
+          id: "thr_self",
+          providerId: "pi",
+          environmentId: "env_work",
+          parentThreadId: "thr_parent",
+          sectionId: "sec_a",
+        },
+        {
+          model: "claude-bridge/claude-opus-5-6",
+          reasoningLevel: "high",
+        },
+      ),
     ).toBe(
-      'bb thread spawn --provider pi --environment env_work --parent-thread thr_parent --section sec_a --prompt "Continue from @thread:thr_self ..."',
+      'bb thread spawn --provider pi --model claude-bridge/claude-opus-5-6 --reasoning-level high --environment env_work --parent-thread thr_parent --section sec_a --prompt "Continue from @thread:thr_self ..."',
     );
   });
 
   it("leaves a root thread's handoff a root thread", () => {
     expect(
-      handoffCommand({
-        id: "thr_self",
-        providerId: "pi",
-        environmentId: "env_work",
-        parentThreadId: null,
-        sectionId: null,
-      }),
+      handoffCommand(
+        {
+          id: "thr_self",
+          providerId: "pi",
+          environmentId: "env_work",
+          parentThreadId: null,
+          sectionId: null,
+        },
+        { model: "neuralwatt/ergo", reasoningLevel: "medium" },
+      ),
     ).toBe(
-      'bb thread spawn --provider pi --environment env_work --prompt "Continue from @thread:thr_self ..."',
+      'bb thread spawn --provider pi --model neuralwatt/ergo --reasoning-level medium --environment env_work --prompt "Continue from @thread:thr_self ..."',
     );
   });
 
@@ -173,6 +184,9 @@ describe("reminder text", () => {
   it("escalates with the rung and keeps the command in every rung", () => {
     const write = nudgeText({ ...usage, rung: "write" });
     expect(write).toContain("Write the handoff down now");
+    expect(write).toContain("in one place only");
+    expect(write).toContain("a short pointer to that file");
+    expect(write).toContain("not both");
     expect(write).toContain(usage.command);
     const handoff = nudgeText({ ...usage, rung: "handoff" });
     expect(handoff).toContain("Hand off now");

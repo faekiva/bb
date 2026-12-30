@@ -26,11 +26,22 @@ interface SendArgs {
   input: { type: string; text?: string; visibility?: string }[];
 }
 
+interface Execution {
+  model: string;
+  reasoningLevel: string;
+  permissionMode: string;
+  serviceTier: string;
+  source: string;
+}
+
 interface HostOptions {
   usage?: Usage | null;
   usedTokens?: number;
   send?: (args: SendArgs) => Promise<unknown>;
   settings?: Record<string, string | number | boolean>;
+  execution?: Execution | null;
+  executionError?: boolean;
+  contextGate?: Promise<void>;
 }
 
 function createHost(options: HostOptions = {}) {
@@ -48,7 +59,22 @@ function createHost(options: HostOptions = {}) {
         },
         context: async (args: unknown) => {
           contextCalls.push([args]);
+          await options.contextGate;
           return { usage: reported };
+        },
+        defaultExecutionOptions: async () => {
+          if (options.executionError) {
+            throw new Error("execution options unavailable");
+          }
+          return options.execution === undefined
+            ? {
+                model: "claude-bridge/claude-opus-5-6",
+                reasoningLevel: "high",
+                permissionMode: "full",
+                serviceTier: "default",
+                source: "client/turn/requested",
+              }
+            : options.execution;
         },
         send: async (args) => {
           const call = args as unknown as SendArgs;
@@ -68,7 +94,9 @@ function createHost(options: HostOptions = {}) {
   });
 }
 
-function runningThread(overrides: Parameters<typeof makeThreadResponse>[0] = {}) {
+function runningThread(
+  overrides: Parameters<typeof makeThreadResponse>[0] = {},
+) {
   return makeThreadResponse({
     id: THREAD_ID,
     status: "active",
@@ -103,9 +131,13 @@ describe("context nudge plugin", () => {
     await plugin(host.bb);
 
     expect(
-      host.harness.registrations.threadEventHandlers["experimental_thread.events"],
+      host.harness.registrations.threadEventHandlers[
+        "experimental_thread.events"
+      ],
     ).toBe(1);
-    expect(host.harness.registrations.threadEventHandlers["thread.idle"]).toBe(1);
+    expect(host.harness.registrations.threadEventHandlers["thread.idle"]).toBe(
+      1,
+    );
     expect(
       host.harness.registrations.cli?.commands.map((command) => command.name),
     ).toEqual(["status", "send", "bands"]);
@@ -128,7 +160,7 @@ describe("context nudge plugin", () => {
     expect(send?.input[0]?.text).toContain("21% used");
     expect(send?.input[0]?.text).toContain("Keep a handoff in mind");
     expect(send?.input[0]?.text).toContain(
-      'bb thread spawn --provider pi --environment env_work --prompt "Continue from @thread:thread-nudged ..."',
+      'bb thread spawn --provider pi --model claude-bridge/claude-opus-5-6 --reasoning-level high --environment env_work --prompt "Continue from @thread:thread-nudged ..."',
     );
     await host.harness.dispose();
   });
@@ -159,6 +191,44 @@ describe("context nudge plugin", () => {
     );
     expect(host.sends[2]?.input[0]?.text).toContain("61% used");
     expect(host.sends[2]?.input[0]?.text).toContain("Hand off now");
+    await host.harness.dispose();
+  });
+
+  it("sends one reminder when the event and idle triggers overlap", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const host = createHost({ contextGate: gate });
+    await plugin(host.bb);
+
+    const eventTrigger = host.harness.behavior.emitThreadEvent(
+      "experimental_thread.events",
+      { thread: runningThread(), sequence: 1 },
+    );
+    const idleTrigger = host.harness.behavior.emitThreadEvent("thread.idle", {
+      thread: makeThreadResponse({ id: THREAD_ID, status: "idle" }),
+      lastAssistantText: "done",
+    });
+    await Promise.all([eventTrigger, idleTrigger]);
+    await vi.waitFor(() => expect(host.contextCalls.length).toBeGreaterThan(0));
+    release();
+
+    await vi.waitFor(() => expect(host.sends).toHaveLength(1));
+    await vi.waitFor(() => expect(host.contextCalls).toHaveLength(2));
+    expect(host.sends).toHaveLength(1);
+    await host.harness.dispose();
+  });
+
+  it("still reminds when execution options cannot be resolved", async () => {
+    const host = createHost({ executionError: true });
+    await plugin(host.bb);
+
+    await emitEvents(host);
+    await vi.waitFor(() => expect(host.sends).toHaveLength(1));
+    expect(host.sends[0]?.input[0]?.text).toContain(
+      'bb thread spawn --provider pi --environment env_work --prompt "Continue from @thread:thread-nudged ..."',
+    );
     await host.harness.dispose();
   });
 
@@ -321,7 +391,7 @@ describe("context nudge plugin", () => {
     expect(status.stdout).toContain("Reminders sent: none");
     expect(status.stdout).toContain("Due now: 20% band (plan)");
     expect(status.stdout).toContain(
-      'Handoff: bb thread spawn --provider test-provider --prompt "Continue from @thread:thread-nudged ..."',
+      'Handoff: bb thread spawn --provider test-provider --model claude-bridge/claude-opus-5-6 --reasoning-level high --prompt "Continue from @thread:thread-nudged ..."',
     );
 
     const other = await host.harness.runCli(["status"]);
@@ -337,7 +407,9 @@ describe("context nudge plugin", () => {
     expect(sent.exitCode).toBe(0);
     expect(sent.stdout).toContain("Reminded thread-nudged");
     expect(host.sends).toHaveLength(1);
-    expect(host.sends[0]?.input[0]?.text).toContain("Write the handoff down now");
+    expect(host.sends[0]?.input[0]?.text).toContain(
+      "Write the handoff down now",
+    );
 
     await emitEvents(host);
     await vi.waitFor(() => expect(host.contextCalls).toHaveLength(2));
