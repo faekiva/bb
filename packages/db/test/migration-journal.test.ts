@@ -137,6 +137,27 @@ describe("migration journal integrity", () => {
     expect(violations).toEqual([]);
   });
 
+  it("references only journal migration tags from src/migrate.ts", () => {
+    // Upstream sync renumbers fork migrations; a stale tag literal here throws
+    // "Missing expected migration metadata for <tag>" on every start of a DB
+    // that carries the column already.
+    const { entries } = readJournal();
+    const journalTags = new Set(entries.map((entry) => entry.tag));
+    const source = fs.readFileSync(
+      resolve(__dirname, "..", "src", "migrate.ts"),
+      "utf-8",
+    );
+    const referencedTags = new Set(
+      Array.from(source.matchAll(/"(\d{4}_[a-z0-9_]+)"/g), (m) => m[1]!),
+    );
+
+    const missing = [...referencedTags]
+      .filter((tag) => !journalTags.has(tag))
+      .sort();
+
+    expect(missing).toEqual([]);
+  });
+
   it("has a matching snapshot file for every journal entry", () => {
     const { entries } = readJournal();
 
