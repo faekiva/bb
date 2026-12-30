@@ -15,9 +15,9 @@ The plugin reads the context usage bb already records for each thread, as `bb th
 
 A reminder is an agent-only message: the model sees it, and prompt history, thread titles, and your own view of the conversation leave it out. It arrives as a steer while the agent is working, and as a short turn when the thread is idle, so a thread that stopped just past a band still hears about it.
 
-The reminder names the handoff itself, as the `bb thread spawn` command for the thread it fired in: the same provider, the same environment so the new thread shares the workspace, this thread's parent and section so a child's handoff stays a sibling and a root thread's handoff stays a root, and a prompt that starts with `Continue from @thread:<thread-id>`. The last band also points at `bb thread compact --self` for staying in the thread with a smaller window. `bb context-nudge status <thread-id>` prints that command for any thread.
+The reminder names the handoff itself, as the `bb thread spawn` command for the thread it fired in: the same provider, model and reasoning level, the same environment so the new thread shares the workspace, this thread's parent and section so a child's handoff stays a sibling and a root thread's handoff stays a root, and a prompt that starts with `Continue from @thread:<thread-id>`. The last band also points at `bb thread compact --self` for staying in the thread with a smaller window. `bb context-nudge status <thread-id>` prints that command for any thread.
 
-Each band is announced once per context. A compaction, a context clear, or any drop of 15 percentage points rewinds the ladder, so a thread that refills after compacting hears the reminders again. Threads whose provider reports no usage are left alone.
+Each band is announced once per context. Checks for a thread are serialized, so overlapping event and idle triggers cannot deliver the same band twice. A compaction, a context clear, or any drop of 15 percentage points rewinds the ladder, so a thread that refills after compacting hears the reminders again. Threads whose provider reports no usage are left alone.
 
 ## Settings
 
