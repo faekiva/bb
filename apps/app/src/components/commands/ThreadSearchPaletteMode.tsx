@@ -13,6 +13,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAtom, useAtomValue, useStore } from "jotai";
 import { isMacKeyboardPlatform } from "@bb/domain";
 import { useIsCompactViewport } from "@bb/shared-ui/hooks/use-compact-viewport";
+import { ActivityMotion } from "@bb/shared-ui/activity-motion";
 import { Icon } from "@bb/shared-ui/icon";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@bb/shared-ui/tooltip";
 import { cn } from "@bb/shared-ui/lib/utils";
@@ -78,8 +79,8 @@ const NO_MATCHING_THREADS_MESSAGE = "No matching threads";
 type PaletteThreadGroup = ThreadArchiveFilter | "related";
 
 const PALETTE_THREAD_GROUPS = [
-  ...THREAD_LIFECYCLE_OPTIONS,
   { value: "related", label: "Related" },
+  ...THREAD_LIFECYCLE_OPTIONS,
 ] as const satisfies readonly { value: PaletteThreadGroup; label: string }[];
 
 const SHOW_MORE_LABEL: Record<PaletteThreadGroup, string> = {
@@ -90,7 +91,7 @@ const SHOW_MORE_LABEL: Record<PaletteThreadGroup, string> = {
 
 const RELATED_NOTE: Record<RelatedThreads["status"], string | null> = {
   idle: null,
-  waiting: null,
+  waiting: "Finding related threads…",
   loading: "Finding related threads…",
   failed: "Couldn’t find related threads",
 };
@@ -172,6 +173,8 @@ export function ThreadSearchPaletteMode({
   );
   const threadSearch = useThreadSearch({ active: true, query });
   const related = useRelatedThreads(query);
+  const relatedIsLoading =
+    related.status === "waiting" || related.status === "loading";
   const archived = usePaletteRecentArchivedThreads({
     enabled: trimmedQuery.length === 0 && lifecycles.includes("archived"),
   });
@@ -440,10 +443,9 @@ export function ThreadSearchPaletteMode({
     (!searchResultsAreCurrent ||
       threadSearch.isDebouncing ||
       threadSearch.isLoading ||
-      related.status === "waiting" ||
-      related.status === "loading");
+      relatedIsLoading);
   let emptyMessage: string | null = null;
-  if (options.length === 0) {
+  if (options.length === 0 && !relatedIsLoading) {
     emptyMessage =
       isLoading || isRecentLoading
         ? result.isRecent
@@ -523,8 +525,16 @@ export function ThreadSearchPaletteMode({
               {note === null ? null : (
                 <p
                   role="status"
-                  className="px-2 py-1.5 text-xs text-subtle-foreground"
+                  className="flex items-center gap-1.5 px-2 py-1.5 text-xs text-subtle-foreground"
                 >
+                  {group === "related" && relatedIsLoading ? (
+                    <ActivityMotion
+                      motion="spin"
+                      icon="Spinner"
+                      iconClassName="size-3"
+                      aria-hidden
+                    />
+                  ) : null}
                   {note}
                 </p>
               )}

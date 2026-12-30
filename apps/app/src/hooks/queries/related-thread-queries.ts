@@ -8,7 +8,7 @@ import {
   THREAD_SEARCH_LIMIT_PER_GROUP,
 } from "./thread-search-queries";
 
-const RELATED_THREADS_DEBOUNCE_MS = 400;
+const RELATED_THREADS_DEBOUNCE_MS = 1000;
 const RELATED_THREADS_STALE_TIME_MS = 60_000;
 
 export interface RelatedThreads {

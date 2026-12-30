@@ -15,11 +15,13 @@ export default definePlugin({
     },
   },
   apply(ctx) {
+    const fetch = (...args: Parameters<typeof globalThis.fetch>) =>
+      globalThis.fetch(...args);
     ctx.provide(
       SemanticThreadSearch,
       createSemanticSearch({
         baseUrl: () => ctx.settings.memoryUrl,
-        fetch: (...args) => globalThis.fetch(...args),
+        fetch,
         log: ctx.log,
         signal: ctx.signal,
       }),
