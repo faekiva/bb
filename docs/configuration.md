@@ -1733,17 +1733,20 @@ its context window is filling up. The reminder is an agent-only message: the
 model reads it, and prompt history, thread titles, and the transcript leave it
 out. It arrives as a steer while the thread runs and as a short turn when the
 thread is idle. Each reminder carries the `bb thread spawn` command that starts
-the continuing thread — same provider, same environment, the thread's parent
-and section, and a prompt beginning `Continue from @thread:<thread-id>` — so the
-agent hands off in bb rather than growing the thread; the last band also names
-`bb thread compact --self` as the alternative.
+the continuing thread — same provider, model and reasoning level, same
+environment, the thread's parent and section, and a prompt beginning
+`Continue from @thread:<thread-id>` — so the agent hands off in bb rather than
+growing the thread; the last band also names `bb thread compact --self` as the
+alternative.
 
 `bands` is the ladder: comma-separated percentages of the context window
 **used**, ascending, each between 1 and 99, `20,40,60` by default. The first
 band asks the agent to keep a handoff in mind, a middle band to write the
-handoff down, and the last to hand off now. Each band fires once per context,
+handoff down in one place only — in the prompt or in a notes file the prompt
+points to — and the last to hand off now. Each band fires once per context,
 and a drop of 15 percentage points or more — a compaction or a context clear —
-rewinds the ladder.
+rewinds the ladder. Checks for one thread are serialized, so overlapping event
+and idle triggers cannot deliver the same band twice.
 
 ```bash
 bb plugin config context-nudge set bands 15,30,50

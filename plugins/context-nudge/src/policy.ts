@@ -59,7 +59,8 @@ export function planNudge({
 
 export function rungForBand(band: number, bands: readonly number[]): NudgeRung {
   const index = bands.indexOf(band);
-  if (index === -1) throw new Error(`band ${String(band)} is not in the ladder`);
+  if (index === -1)
+    throw new Error(`band ${String(band)} is not in the ladder`);
   if (bands.length === 1) return "handoff";
   if (index === 0) return "plan";
   if (index === bands.length - 1) return "handoff";
@@ -81,8 +82,20 @@ export interface HandoffThread {
   sectionId: string | null;
 }
 
-export function handoffCommand(thread: HandoffThread): string {
+export interface HandoffExecution {
+  model: string;
+  reasoningLevel: string;
+}
+
+export function handoffCommand(
+  thread: HandoffThread,
+  execution?: HandoffExecution | null,
+): string {
   const parts = ["bb thread spawn", `--provider ${thread.providerId}`];
+  if (execution !== null && execution !== undefined) {
+    parts.push(`--model ${execution.model}`);
+    parts.push(`--reasoning-level ${execution.reasoningLevel}`);
+  }
   if (thread.environmentId !== null) {
     parts.push(`--environment ${thread.environmentId}`);
   }
@@ -126,8 +139,8 @@ function rungGuidance(rung: NudgeRung, command: string): string {
     case "plan":
       return `Keep a handoff in mind. bb continues this work in a fresh thread that shares the workspace, started with:\n  ${command}\nSo notice where the cut is clean, and keep the plan and the open decisions somewhere that fresh thread can read.`;
     case "write":
-      return `Write the handoff down now — the goal, the plan so far, the decisions you made, and the exact next step — as the first message of the continuing thread, in place of the \`...\`:\n  ${command}\nA notes file in the workspace plus that link works too. Tell the user which thread continues.`;
+      return `Write the handoff down now — the goal, the plan so far, the decisions you made, and the exact next step — in one place only: either as the first message of the continuing thread, in place of the \`...\`:\n  ${command}\nor in a notes file in the workspace, with the prompt a short pointer to that file instead of \`...\` — not both. Tell the user which thread continues.`;
     case "handoff":
-      return `Hand off now instead of starting anything new: finish the step you are on, then start the continuing thread with the notes in place of the \`...\`:\n  ${command}\nTell the user its id and what is left to do. To stay in this thread instead, run \`bb thread compact --self\` once you are idle.`;
+      return `Hand off now instead of starting anything new: finish the step you are on, then start the continuing thread with the handoff in place of the \`...\`:\n  ${command}\nTell the user its id and what is left to do. To stay in this thread instead, run \`bb thread compact --self\` once you are idle.`;
   }
 }
