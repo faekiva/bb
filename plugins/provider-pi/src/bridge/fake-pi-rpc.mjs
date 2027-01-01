@@ -10,6 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { EventEmitter } from "node:events";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { StringDecoder } from "node:string_decoder";
@@ -229,6 +230,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const extensionTools = new Map();
 const extensionHandlers = new Map();
+const extensionBus = new EventEmitter();
 let activeTools = ["read", "bash", "edit", "write"];
 const scopedModel =
   process.env.FAKE_PI_SCOPE_BY_SPAWN === "1"
@@ -319,6 +321,7 @@ async function loadExtension(path) {
     `${pathToFileURL(await extensionLoadPath).href}?generation=${extensionGeneration}`
   );
   await module.default({
+    events: extensionBus,
     registerTool(tool) {
       extensionTools.set(tool.name, tool);
       if (process.env.FAKE_PI_TOOLS_DUMP) {
@@ -388,11 +391,13 @@ async function runPrompt(text) {
   if (text === "/reload") {
     extensionTools.clear();
     extensionHandlers.clear();
+    extensionBus.removeAllListeners();
     await loadExtension(extensionPath);
   }
   await emitExtensionEvent("agent_start");
   event({ type: "agent_start" });
   event({ type: "turn_start" });
+  if (text === "/extension-stop") extensionBus.emit("bb:run-stopping");
   if (text === "/hold" || text === "/wait-hold") {
     if (text === "/wait-hold")
       event({
@@ -589,7 +594,7 @@ async function runPrompt(text) {
     await emitExtensionEvent("agent_start");
     event({ type: "agent_start" });
   }
-  const aborted = text === "/unexpected-abort";
+  const aborted = text === "/unexpected-abort" || text === "/extension-stop";
   const overflowFailure =
     text === "/overflow-failed" || text === "/overflow-aborted";
   const failed = text === "/fail-run" || text === "/retry-exhausted" || aborted;

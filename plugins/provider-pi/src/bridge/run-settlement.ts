@@ -7,6 +7,7 @@ export interface RunSettlement {
 
 export interface RunSettlementContext {
   supersededBySteer?: boolean;
+  stoppedByExtension?: boolean;
 }
 
 export function runSettlement(
@@ -32,7 +33,8 @@ export function runSettlement(
         )
     : undefined;
   if (event.aborted === true || last?.stopReason === "aborted") {
-    return context.supersededBySteer === true
+    return context.supersededBySteer === true ||
+      context.stoppedByExtension === true
       ? { status: "interrupted" }
       : {
           status: "failed",
