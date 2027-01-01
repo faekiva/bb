@@ -82,6 +82,14 @@ variables survive launchers, so pi works behind `cmd.exe` shims (npm, pnpm,
 the Pi installer), Bun's `pi.exe`, and wrappers that start pi as a child
 process, none of which forward extra stdio descriptors.
 
+## Stopping a run from a pi extension
+
+A pi extension that ends a run on purpose emits `bb:run-stopping` on
+`pi.events` just before `ctx.abort()`. bb then settles that turn as interrupted
+instead of failed. Without it, an abort bb did not ask for is an error. Outside
+bb nothing listens, so an extension can always emit it. Say why in
+`ctx.ui.notify`, which bb shows in the timeline.
+
 ## Tests
 
 The bridge tests drive `src/bridge/fake-pi-rpc.mjs`, a scripted
@@ -90,7 +98,9 @@ pi's framing (LF-delimited JSON, raw U+2028 and U+2029). Its prompts script a
 turn: `/tool <name> <json>` runs an extension tool, `/hold` keeps the run open
 until `abort` or a steer, `/fail-run` ends it with an assistant error, `/ui
 <json>` opens an extension dialog, `/reload` reloads the extension the way
-pi's `ctx.reload()` does before answering, and `/die` exits mid-run. `FAKE_PI_*`
+pi's `ctx.reload()` does before answering, and `/die` exits mid-run. `/extension-stop` and
+`/unexpected-abort` end the run aborted with and without the extension saying
+so first. `FAKE_PI_*`
 environment variables select the rest: the reported version (`crash` for a
 broken install), logs of spawns, commands, prompts, and tools, and the faults
 the lifecycle and steering tests inject.

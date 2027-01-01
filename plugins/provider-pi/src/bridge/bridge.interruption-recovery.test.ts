@@ -297,6 +297,24 @@ it.each([true, false])(
   },
 );
 
+it("settles a run an extension said it was stopping as interrupted, and only that run", async () => {
+  const t = await start();
+  const stopped = await t.run("/extension-stop");
+  expect(stopped.filter((d) => d.kind === "turn.boundary")).toEqual([
+    expect.objectContaining({ status: "interrupted" }),
+  ]);
+  expect(stopped.filter((d) => d.kind === "provider.error")).toEqual([]);
+
+  await t.turn("/unexpected-abort");
+  await t.harness.waitFor(
+    () => t.deltas().filter((d) => d.kind === "turn.boundary").length === 2,
+    "second run settled",
+  );
+  expect(t.deltas().filter((d) => d.kind === "turn.boundary")[1]).toEqual(
+    expect.objectContaining({ status: "failed" }),
+  );
+});
+
 it("drains queued followUp before the only final boundary", async () => {
   const t = await start();
   await t.turn("/hold");
