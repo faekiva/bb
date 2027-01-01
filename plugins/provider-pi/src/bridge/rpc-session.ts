@@ -82,6 +82,7 @@ interface SettlementReport {
   runId: number;
   leafId: string | null;
   event: Record<string, unknown>;
+  stoppedByExtension: boolean;
 }
 
 interface StartReport {
@@ -110,6 +111,8 @@ function parseSettlementReport(value: unknown): SettlementReport | null {
     runId: value.runId,
     leafId: value.leafId,
     event: { ...value.event },
+    stoppedByExtension:
+      "stoppedByExtension" in value && value.stoppedByExtension === true,
   };
 }
 
@@ -873,7 +876,7 @@ export class PiRpcSession {
       this.failSettlementProtocol();
       return;
     }
-    const { runId, leafId, event } = report;
+    const { runId, leafId, event, stoppedByExtension } = report;
     if (runId <= this.agentRunsSettled) return;
     const run = this.runs.get(runId);
     if (!run?.end) {
@@ -885,6 +888,7 @@ export class PiRpcSession {
       run.recoveryError === undefined
         ? runSettlement(event, messages, {
             supersededBySteer: run.supersededBySteer === true,
+            stoppedByExtension,
           })
         : { status: "failed", error: run.recoveryError };
     const checkpoint = leafId ?? run.leafId;

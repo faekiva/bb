@@ -197,6 +197,10 @@ export default async function bbExtension(pi) {
   let sessionContext = null;
   let runId = 0;
   let lastSettlement = null;
+  let stoppingRunId = 0;
+  pi.events?.on?.("bb:run-stopping", () => {
+    stoppingRunId = runId;
+  });
 
   const onBridgeLine = (line) => {
     const trimmed = line.trim();
@@ -404,6 +408,7 @@ export default async function bbExtension(pi) {
       runId,
       leafId: currentLeafId(),
       event: { ..._event },
+      stoppedByExtension: stoppingRunId === runId,
       ...(ctx?.isIdle?.() === false ? { error: "Pi settlement handler ran after another extension started a new run" } : {}),
     };
     writeLine({ kind: "agent-settled-leaf", ...lastSettlement });
