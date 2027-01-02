@@ -100,11 +100,23 @@ const PROVIDER_ROUTING_ENV: Record<PoolProvider, readonly string[]> = {
   codex: ["CODEX_OPENAI_BASE_URL", "CODEX_POOL_AUTH_TOKEN"],
 };
 
+const PI_CLAUDE_BRIDGE_ENV_PREFIX = "BB_CLAUDE_BRIDGE_ENV_";
+const PI_CLAUDE_BRIDGE_MODEL_PREFIX = "claude-bridge/";
+
 interface PoolEnvEntry {
   name: string;
   value: string | { serverPath: string };
   reason: string;
   recordValue?: boolean;
+}
+
+function forPiClaudeBridge(entries: readonly PoolEnvEntry[]): PoolEnvEntry[] {
+  return entries
+    .filter((entry) => !entry.name.startsWith("BB_"))
+    .map((entry) => ({
+      ...entry,
+      name: `${PI_CLAUDE_BRIDGE_ENV_PREFIX}${entry.name}`,
+    }));
 }
 
 export function helloResponse(): Response {
@@ -316,10 +328,14 @@ export function createAccountPoolPlugin(
       const request = failedRequestSchema.safeParse(events[0]?.data);
       if (!request.success || request.data.requestId !== input.requestId)
         return { kind: "unavailable", reason: "source-unavailable" };
-      return hub.retryAvailability(
-        provider.data,
-        modelFamily(request.data.execution.model),
-      );
+      const { model } = request.data.execution;
+      if (
+        provider.data === "claude" &&
+        model.includes("/") &&
+        !model.startsWith(PI_CLAUDE_BRIDGE_MODEL_PREFIX)
+      )
+        return { kind: "not-routed" };
+      return hub.retryAvailability(provider.data, modelFamily(model));
     };
     ctx.provide(PoolRetry, { availability: retryAvailability });
     ctx.inject([ProviderRetry], (child) => {
@@ -419,57 +435,61 @@ export function createAccountPoolPlugin(
                 : "Credentials are proxied to the parent bb server's Account Pooler.",
           }
         : null;
+    const claudeEnvironment = contributeFor("claude", async (token) => [
+      {
+        name: "ANTHROPIC_BASE_URL",
+        value: { serverPath: HUB_BASE_PATH },
+        reason: "Routed through the Account Pooler hub",
+        recordValue: true,
+      },
+      {
+        name: "ANTHROPIC_AUTH_TOKEN",
+        value: token,
+        reason: "Account Pooler hub token for this machine",
+      },
+      {
+        name: "ANTHROPIC_CUSTOM_HEADERS",
+        value: `${HUB_TOKEN_HEADER}: ${token}`,
+        reason:
+          "A remote machine's bb proxy replaces Authorization with its host key, so the hub reads this machine's token from its own header",
+      },
+      {
+        name: "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
+        value: "1",
+        reason:
+          "Claude Code otherwise refreshes this machine's own Claude login while routed, which can spend its single-use refresh token and sign it out",
+        recordValue: true,
+      },
+      {
+        name: "ENABLE_TOOL_SEARCH",
+        value: "true",
+        reason:
+          "Claude Code turns tool search off behind a custom base URL; the hub forwards tool_reference blocks",
+        recordValue: true,
+      },
+      {
+        name: "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL",
+        value: "1",
+        reason:
+          "Claude Code limits Opus to a 200k context window behind a custom base URL; the hub forwards to Anthropic's API",
+        recordValue: true,
+      },
+      {
+        name: "BB_CLAUDE_MODELS_URL",
+        value: { serverPath: `${HUB_BASE_PATH}${CLAUDE_MODELS_ROUTE}` },
+        reason:
+          "Claude Code lists only its cached models behind a custom base URL; bb lists the pooled accounts' models from the hub",
+        recordValue: true,
+      },
+      ...(await subscriptionCacheEntries()),
+    ]);
+    ctx.on("providers/environment", claudeEnvironment, {
+      providerId: "claude-code",
+    });
     ctx.on(
       "providers/environment",
-      contributeFor("claude", async (token) => [
-        {
-          name: "ANTHROPIC_BASE_URL",
-          value: { serverPath: HUB_BASE_PATH },
-          reason: "Routed through the Account Pooler hub",
-          recordValue: true,
-        },
-        {
-          name: "ANTHROPIC_AUTH_TOKEN",
-          value: token,
-          reason: "Account Pooler hub token for this machine",
-        },
-        {
-          name: "ANTHROPIC_CUSTOM_HEADERS",
-          value: `${HUB_TOKEN_HEADER}: ${token}`,
-          reason:
-            "A remote machine's bb proxy replaces Authorization with its host key, so the hub reads this machine's token from its own header",
-        },
-        {
-          name: "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
-          value: "1",
-          reason:
-            "Claude Code otherwise refreshes this machine's own Claude login while routed, which can spend its single-use refresh token and sign it out",
-          recordValue: true,
-        },
-        {
-          name: "ENABLE_TOOL_SEARCH",
-          value: "true",
-          reason:
-            "Claude Code turns tool search off behind a custom base URL; the hub forwards tool_reference blocks",
-          recordValue: true,
-        },
-        {
-          name: "_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL",
-          value: "1",
-          reason:
-            "Claude Code limits Opus to a 200k context window behind a custom base URL; the hub forwards to Anthropic's API",
-          recordValue: true,
-        },
-        {
-          name: "BB_CLAUDE_MODELS_URL",
-          value: { serverPath: `${HUB_BASE_PATH}${CLAUDE_MODELS_ROUTE}` },
-          reason:
-            "Claude Code lists only its cached models behind a custom base URL; bb lists the pooled accounts' models from the hub",
-          recordValue: true,
-        },
-        ...(await subscriptionCacheEntries()),
-      ]),
-      { providerId: "claude-code" },
+      async (context) => forPiClaudeBridge(await claudeEnvironment(context)),
+      { providerId: "pi" },
     );
     ctx.on("providers/environmentHealth", () => proxiedHealth("claude"), {
       providerId: "claude-code",

@@ -96,6 +96,12 @@ models it cached under a personal login, so the pool also contributes
 `BB_CLAUDE_MODELS_URL`. The Claude Code model picker then lists the models
 that pooled accounts can use from that hub route, newest first after Claude
 Code's default, including newly released ones.
+Pi threads receive the same Claude route for the claude-bridge extension, with
+every variable prefixed `BB_CLAUDE_BRIDGE_ENV_` and without the `BB_*` ones. The
+`claude` executable that claude-bridge launches must strip the prefix; without
+that, claude-bridge keeps using the machine's own login. The plain names would
+make Pi's other Anthropic-format providers send the pool token too. Only
+`claude-bridge/` models count as routed for automatic retries.
 Codex receives `CODEX_OPENAI_BASE_URL` and the secret
 `CODEX_POOL_AUTH_TOKEN`; bb applies them as in-memory app-server config.
 Codex image generation and editing use the same authenticated pool route.
