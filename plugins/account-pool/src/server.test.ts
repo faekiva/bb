@@ -2215,6 +2215,78 @@ describe("Account Pool plugin", () => {
     expect(await resolveToken(fixture.host)).toBe(fixture.key);
   });
 
+  it("routes pi's claude-bridge under a prefix no other pi provider reads", async () => {
+    const upstream = await startUpstream(async (request, response) => {
+      await readRequestBody(request);
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end("{}");
+    });
+    cleanups.push(upstream.close);
+    const fixture = await createFixture({ upstreamUrl: upstream.url });
+    const piEnv = async () =>
+      (
+        await fixture.host.harness.behavior.resolveProviderEnv("pi", {
+          threadId: "thread-pi",
+          projectId: "project-one",
+          hostId: "host-one",
+        })
+      ).map(({ name, value }) => [name, value]);
+    expect(await piEnv()).toEqual([
+      [
+        "BB_CLAUDE_BRIDGE_ENV_ANTHROPIC_BASE_URL",
+        { serverPath: "/api/v1/plugins/account-pool/http" },
+      ],
+      ["BB_CLAUDE_BRIDGE_ENV_ANTHROPIC_AUTH_TOKEN", fixture.key],
+      [
+        "BB_CLAUDE_BRIDGE_ENV_ANTHROPIC_CUSTOM_HEADERS",
+        `x-bb-account-pool-token: ${fixture.key}`,
+      ],
+      ["BB_CLAUDE_BRIDGE_ENV_CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", "1"],
+      ["BB_CLAUDE_BRIDGE_ENV_ENABLE_TOOL_SEARCH", "true"],
+      ["BB_CLAUDE_BRIDGE_ENV__CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL", "1"],
+    ]);
+    await fixture.host.harness.behavior.callRpc("bypass.set", {
+      threadId: "thread-pi",
+      bypassed: true,
+    });
+    expect(await piEnv()).toEqual([]);
+  });
+
+  it.each([
+    { model: "claude-bridge/claude-opus-5-6", expected: { kind: "ready" } },
+    {
+      model: "openrouter/anthropic/claude-opus-5.5",
+      expected: { kind: "not-routed" },
+    },
+    { model: "neuralwatt/nw-flash", expected: { kind: "not-routed" } },
+  ])(
+    "answers retry availability for a pi thread on $model",
+    async ({ model, expected }) => {
+      const upstream = await startUpstream(async (request, response) => {
+        await readRequestBody(request);
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end("{}");
+      });
+      cleanups.push(upstream.close);
+      const fixture = await createFixture({ upstreamUrl: upstream.url });
+      await fixture.host.harness.behavior.resolveProviderEnv("pi", {
+        threadId: "thread-pi",
+        projectId: "project-one",
+        hostId: "host-one",
+      });
+      const requestId = "creq_aaaaaaaaaa";
+      fixture.host.harness.sdk.stub("threads.events.list", async () => [
+        { data: { requestId, execution: { model } } },
+      ]);
+      expect(
+        await fixture.host.harness.behavior.callRpc(retryAvailabilityMethod, {
+          threadId: "thread-pi",
+          requestId,
+        }),
+      ).toEqual(expected);
+    },
+  );
+
   it("lists Claude models through the hub with a pooled account's credentials", async () => {
     const seen: Array<{
       url: string | undefined;
